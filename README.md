@@ -14,6 +14,10 @@
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
   <img src="https://img.shields.io/badge/selftest-95%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
+  <br/>
+  <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
+  <img src="https://img.shields.io/badge/always--on%20context-0-2ea44f?style=flat-square" alt="always-on context 0">
+  <img src="https://img.shields.io/badge/uninstall-rm%20-rf%20one%20folder-2ea44f?style=flat-square" alt="uninstall: rm -rf one folder">
 </p>
 
 ---
@@ -25,6 +29,16 @@ OpenCode에는 **세션끼리 메시지를 주고받는 도구가 없다.** Code
 - **모델이 읽는 본문** `SKILL.md` 하나 + 실행 가능한 스크립트 — 이론이 아니라 재사용 가능한 도구
 - 모든 주장에 측정 번호(`references/experiments.md` E1~E14)가 붙는다
 - 95개 회귀 검사로 OpenCode 업그레이드 후에도 3분 안에 검증
+
+## All in skill
+
+| | |
+|---|---|
+| **추가 설치 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 — 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버·데몬·API 키도 없다(로컬 OpenCode 서버를 `opencode api` 로 그대로 쓴다). |
+| **상시 주입 0** | 도구 카탈로그에 도구를 하나도 추가하지 않는다 — MCP 서버는 도구 스키마 전체가 매 턴 주입되지만, 이 스킬은 본문 12.9K 자가 **호출될 때만** 로드된다. 평소 상시 비용은 스킬 목록의 설명 560 자. |
+| **폴더 하나 제거 = 완벽 제거** | 14개 파일 전부가 `~/.agents/skills/opencode-team` 안에 있다. 설정·캐시·상태 파일을 바깥에 쓰지 않는다. `rm -rf` 하면 끝 — 예외는 allow 목록 방식 설정에 직접 등록했을 때 `opencode.json` 의 `skill.use` 한 줄(무해, 지워도 됨). |
+
+스킬 하나 = 저장소 하나. 로컬 폴더가 곧 git clone 이라 업데이트는 `git pull` 한 줄.
 
 ## 퀵 스타트
 
