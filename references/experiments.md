@@ -1,0 +1,125 @@
+# 실험 기록 — opencode-team
+
+환경: OpenCode v2.4.3 (Linux, `opencode serve --service` 백그라운드 서버), 2026-12-01.
+부모 세션(오케스트레이터)에서 직접 실행. 각 항목은 "무엇을 했나 → 무엇을 봤나".
+
+## E1. API 로 루트 세션 만들고 대화
+
+```
+opencode api session.create -d '{"title":"…","agent":"general","model":{"providerID":"zai-coding-plan","id":"glm-5.3-flash"}}'
+→ {"data":{"id":"ses_…","projectID":…,"agent":"general","model":{…},"time":{"created":…},"title":"…","location":{"directory":"/home/…"}}}
+opencode api session.prompt --param sessionID=ses_… -d '{"text":"Reply with exactly: PING_OK …"}'
+→ 0.4초 만에 {"data":{"id":"msg_…","type":"user","payload":{"text":…},"delivery":"steer"}}
+opencode api experimental.session.wait --param sessionID=ses_…     → 1.3초 블록 후 반환(빈 출력)
+opencode api session.message.list --param sessionID=ses_…          → assistant "PING_OK …"
+```
+
+**배움**: 전송은 큐잉 후 즉시 반환. 기다리는 건 `wait`. 읽는 건 `message.list`(assistant 는 `content[]`).
+
+## E1b. 멱등 id · resume:false · inbox 취소
+
+- 같은 `id`("msg_teamtest_idem_001")로 `session.prompt` 두 번 → 둘 다 같은 msg 반환, 답변 1개(IDEM_OK).
+- `"resume":false` 로 전송 → `inbox.list` 에 항목 1개, `message.list` 에 답변 없음(에이전트 안 깨어남).
+- `inbox.cancel` → inbox 비움.
+
+## E1c. synthetic · CLI · command
+
+- `session.synthetic` → 모델 답: "This notice appeared as a synthetic/system message … SYNTH_OK".
+- `opencode run --session ses_… "Reply … CLI_CONTINUE_OK"` → 4초 블록 후 `CLI_CONTINUE_OK` 출력.
+- `--format json` → JSONL(`step_start`, `text`, `step_finish{tokens}`).
+- `opencode run -s ses_teamtest_cli_made` → 없는 id 로 **생성**됨. `opencode run --archived` 도 동작.
+- `command.list` → `init`, `review`, `goal`, `automation`.
+
+## E2. 서브에이전트 → 서브에이전트 (핵심)
+
+`subagent` 도구로 두 자식을 띄움(같은 부모).
+
+- **B(수신자)**: `echo $OPENCODE_SESSION_ID` + `session.get` 로 자기 id·parentID 확인 → `sleep 45` → inbox/메시지 확인 → 보고.
+- **A(발신자)**: 자기 id·parentID 확인 → `session.list --param parentID=<부모>` 로 형제 2명(자기 자신 포함) 발견 →
+  `opencode api session.prompt --param sessionID=<B> -d '{"text":"HELLO_FROM_A … ACK_B=received 포함"}'`
+  → 즉시 `{"data":{"id":"msg_…","delivery":"steer"}}`, 직후 B 의 `inbox.list` 에 그 항목이 대기 중.
+
+**B 의 보고(부모에게 도착)**: `INJECTED=yes`, HELLO_FROM_A 를 그대로 인용, `ACK=ACK_B=received`,
+"sLEEP 가 끝난 직후 새 user 메시지로 도착", 그 후 inbox 는 비고 `message.list(type=user)` 에 일반 user 메시지로 남음.
+
+**배움**
+1. 서브에이전트는 `$OPENCODE_SESSION_ID` 로 자기를 알고, `parentID` 조회로 형제를 찾는다.
+2. 실행 중인 형제에게 보낸 steer 는 **현재 도구 호출이 끝난 직후** 주입되어 같은 실행에서 처리된다.
+3. B 의 최종 보고는 **B 의 부모**(오케스트레이터)에게 `<background-result>` 로 갔다. A 에게는 아무것도 안 옴.
+4. 수신자에게 메시지는 평범한 user 메시지다(보낸 사람 표시 없음).
+
+## E3. steer vs queue (바쁜 세션)
+
+루트 세션에 `sleep 40` 지시 → 12초 뒤(실행 중) `queue` 1건 + `steer` 1건 전송.
+inbox 에는 두 항목이 `queue`, `steer` 로 표시돼 대기. 메시지 타임라인(상대 시간):
+
+```
++ 0.0s USER  P1 (sleep 지시)      → TOOL sleep 40
++43.2s USER  STEER_MSG            → 같은 실행에서 ASSIST 즉시 응답
++46.3s USER  QUEUE_MSG            → 첫 실행 종료 후 별도 실행, ASSIST 응답
++49.6s idle
+```
+
+`wait` 는 두 실행을 이어서 묶어 +49.6s 까지 한 번에 블록했다.
+`session.get.time` = `{busy: 시작시각, idle: 종료시각}` → `busy > idle` 이면 실행 중.
+
+## E4. `subagent` 도구 팔로업 = 실행 중인 자식에 합류
+
+자식 C 를 `sleep 35` 작업으로 띄우고 10초 뒤 `subagent(sessionID: C, prompt: "STEER_FOLLOWUP…")`.
+C 의 보고: "STEER_FOLLOWUP — arrived **AFTER** sleep finished … FOLLOWUP_SEEN, REPORT_C_DONE" (한 번의 background-result).
+
+## E5. API 로 `parentID` 자식 만들기 = `subagent` 와 동일
+
+`session.create -d '{"parentID":"<나>","title":"…","agent":"general","model":{저가 모델}}'` → `session.prompt`
+→ 부모에게 `<background-result kind="subagent" sessionID=… state="completed">CHILD=… API_CHILD_OK</…>`.
+같은 자식에 다시 prompt → 두 번째 background-result(`CHILD_ROUND2_OK`). 자식은 지속되는 대화다.
+
+## E6. 중첩(depth) — 손자 띄우기
+
+B 에게 팔로업: "subagent 도구로 손자를 띄워라, 안 되면 API 로".
+
+- `HAS_SUBAGENT_TOOL=yes` 이지만 호출 시:
+  `Subagent depth limit reached (1). Increase "experimental.subagent_depth" to allow nested subagents.`
+- API 경로(`session.create {"parentID": <B>}` → `session.prompt` → `experimental.session.wait`) 성공.
+  손자 보고 `GC=… GRANDCHILD_OK` 는 B 에게 background-result 로 자동 도착.
+- B 의 보고: "the subagent tool's depth limit does not apply to CLI-created children."
+
+## E7. automation 으로 다른 세션에 예약 전달
+
+`automation.create({trigger:{type:"at",at:"in 1 minute"}, action:{type:"prompt",prompt:"… AUTO_OK", to:{session:"<E1>"}}})`
+→ 1분 뒤 `status: done, runCount: 1, lastOutcome: fired, lastOutput: "Prompted ses_…"`, E1 답변 `AUTO_OK`.
+
+## E8. 그 외 확인
+
+| 항목 | 결과 |
+|---|---|
+| 사용자 지정 세션 id `session.create {"id":"ses_teamtest_worker_alpha"}` | 생성됨. 다른 제목으로 재호출 → 기존 세션 그대로 반환. |
+| 루트 목록 | `session.list --param parentID=null` 에 자식 없음. `opencode session list` 도 루트만. |
+| `session.fork` | 본문 `{}` 필요(없으면 HTTP 400). → `parentID` 없는 루트, `fork:{sessionID,boundary}`, 제목 "(fork #1)". |
+| `session.switchModel/switchAgent/update` | 빈 응답, 이후 `session.get` 에 반영. |
+| `session.interrupt` 실행 중 자식 | `{"interrupted":true}` → 부모에 `state="cancelled"` "Subagent cancelled". idle 세션은 `false`. |
+| `session.interrupt` idle 세션 | `{"interrupted":false}` |
+| `GET /api/event` (opencode api 경유) | 6초 동안 출력 없음(버퍼링). |
+| `general`/`explore` 권한 | `question` deny, `browser` deny, honcho deny, shell/read/edit/webfetch allow. |
+| Code Mode 카탈로그 | 세션 메시징 도구 없음(`opencode.session.rename/move`, `automation.create` 의 prompt 액션만). |
+
+## E9. 블라인드 테스트 — 스킬만 읽은 서브에이전트
+
+검증: `SKILL.md` §6 만으로 지시 없이 형제 통신이 되는가.
+
+- **R(수신자)**: `sleep 60` 후 받은 메시지 확인 → 보고.
+- **S(발신자)**: "`SKILL.md` 를 읽고 §6 대로 제목이 `Blind R` 로 시작하는 형제에게 보내라"만 지시.
+
+결과:
+- S: `whoami` → `siblings`(형제 8명, 그 중 제목 매치 1명) → `team.sh send` → `msg_… steer`. 보고
+  "§6 alone was sufficient, no guessing". 피드백: "형제 목록에 과거 테스트 자식도 전부 섞여 나와 제목이 유일한 구분자".
+  → §6 에 "역할별 고정 id 로 넘겨라" 팁 추가.
+- R: `RECEIVED=PINEAPPLE-42`, "arrived after my first wait ended (delivered as a user message immediately after WAIT_DONE)".
+- R 의 보고는 부모(오케스트레이터)에게 background-result 로 도착. **왕복 성립.**
+
+## team.sh 를 만들면서 잡은 버그 (다시 만들 때 참고)
+
+1. `timeout "$to" api …` → `api` 는 셸 함수라 `timeout` 이 못 찾음. `timeout "$to" opencode api …`.
+2. `cmd | python3 - <<'PY'` → heredoc 가 파이프 stdin 을 덮어쓴다. `python3 -c '…'` 로.
+3. bash 단어 분할 → 제목의 공백이 깨짐. 배열 `"${b[@]}"` 로.
+4. `json.dumps` 를 두 번 해 본문에 따옴표가 붙음. 객체 조립은 한 번만.
