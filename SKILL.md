@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.0.0
+version: 1.0.1
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -225,11 +225,20 @@ $T kill ses_xxx                         # 세션 삭제(자식까지)
 14. Code Mode(`execute`)에는 세션 메시징 도구가 없다(`opencode.session.rename/move` 뿐). 통로는
     **shell 의 `opencode api`** 아니면 `automation.create` 의 prompt 액션.
 
-## 10. 버전 · 업데이트
+## 10. 버전 · 업데이트 · 설치
 
 - 소스: https://github.com/pinion05/opencode-team (`SKILL.md`, `scripts/team.sh`, `references/`)
 - 로컬 설치 폴더가 곧 git clone: `git -C ~/.agents/skills/opencode-team pull`
 - 변경 기록: `CHANGELOG.md`. 버전은 이 파일 frontmatter 의 `version`.
+- **OpenCode 에서 바로 보이게 하기** (이 머신 설정 기준): `~/.config/opencode/opencode.json` 의
+  `policies` 가 `skill.use` **전면 deny + 스킬별 allow 목록**이라, 폴더를 clone 한 것만으론 로드가 안 된다
+  (리로드해도 `skill.list` 에 안 나옴). allow 항목을 추가하고 리로드:
+  ```json
+  { "action": "skill.use", "resource": "opencode-team", "effect": "allow" }
+  ```
+  ```bash
+  opencode reload && opencode api skill.list      # 4개(기존 3개 + opencode-team)면 성공
+  ```
 - 실측 기준: OpenCode v2.4.3 (2026-12-01). OpenCode 를 올린 뒤 동작이 이상하면
   `opencode api GET /openapi.json > /tmp/openapi.json` 로 `session.*` 작업이 바뀌었는지 먼저 확인하고
   `references/experiments.md` 의 실험을 다시 돌려 갱신한다.

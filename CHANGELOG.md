@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 — 2026-12-01
+
+- OpenCode 노출 조건 문서화: `opencode.json` `policies` 의 `skill.use` allow 목록에 스킬을 추가해야
+  로드된다(리로드만으론 안 됨). SKILL.md §10, README 설치 절차에 추가.
+
 ## 1.0.0 — 2026-12-01
 
 - 최초 릴리스. OpenCode v2.4.3 실측.
