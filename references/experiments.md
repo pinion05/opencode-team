@@ -126,6 +126,7 @@ B 에게 팔로업: "subagent 도구로 손자를 띄워라, 안 되면 API 로"
 세션에 "New skills available: opencode-team" 알림, `skill` 도구로 로드 성공.
 
 **배움**: 스킬이 "있는데 안 보인다"면 ① frontmatter 를 의심하기 전에 ② `skill.use` 정책부터 본다.
+적용 절차는 스킬 공통 사항이라 `local-skill-search` (`skill-search.sh oc` / `oc-add`) 에 있다.
 리로드는 MCP 서버를 잠깐 끊었다가 다시 붙인다(browser·higgsfield 수 초간 unavailable).
 
 ## team.sh 를 만들면서 잡은 버그 (다시 만들 때 참고)

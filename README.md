@@ -41,16 +41,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 `SKILL.md` 의 `description` 이 로드 트리거다. 각 하네스의 스킬 설정에서 활성화하면
 "다른 세션에 메시지 보내줘", "워커 띄워서 위임" 같은 요청에 발동한다.
 
-**OpenCode 에서 바로 보이게 하기** — 이 설정(`opencode.json` 의 `policies`)이 `skill.use` 전면 deny +
-스킬별 allow 목록인 경우, clone 만으로는 로드가 안 된다. allow 항목을 추가하고 리로드:
-
-```json
-{ "action": "skill.use", "resource": "opencode-team", "effect": "allow" }
-```
-
-```bash
-opencode reload && opencode api skill.list
-```
+OpenCode 에서 clone 후에도 스킬이 안 보이면 스킬 노출 정책(`skill.use` allow 목록) 문제다 —
+`local-skill-search` 스킬의 "OpenCode 노출" 절차(`skill-search.sh oc-add opencode-team`)대로 한다.
 
 서브에이전트에게는 `SKILL.md` 의 §6 ("서브에이전트가 읽는 경우") 만 읽게 해도 충분하다.
 

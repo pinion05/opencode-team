@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 — 2026-12-01
+
+- 스킬 노출 조건(`skill.use` allow 목록) 절차를 `local-skill-search` 로 이동. 이 스킬은 포인터 한 줄만 유지
+  (스킬 설치·노출은 opencode-team 고유 주제가 아님).
+
 ## 1.0.1 — 2026-12-01
 
 - OpenCode 노출 조건 문서화: `opencode.json` `policies` 의 `skill.use` allow 목록에 스킬을 추가해야
