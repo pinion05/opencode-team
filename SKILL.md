@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.2.0
+version: 1.2.1
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -103,7 +103,7 @@ $T send   ses_xxx "텍스트"                # → "<msg_id> steer"  (즉시 반
 $T send   ses_xxx "텍스트" --queue         # 현재 실행 끝난 뒤에
 $T send   ses_xxx "텍스트" --no-resume     # inbox 에만, 깨우지 않음
 $T send   ses_xxx "텍스트" --id msg_고정   # 같은 id 재전송 시 메시지 중복 없음 (단, 세션은 1회 깨어남)
-$T say    ses_xxx "질문" --timeout 180    # send + wait + 응답 텍스트 출력 (동기 질의, 실측 ~10초)
+$T say    ses_xxx "질문" --timeout 180    # send + wait + 응답 (동기). 사용 한도 실패는 20초 후 재시도
 $T notify ses_xxx "잡 끝남" --label "잡 완료"   # synthetic: 모델이 "사용자가 안 친 통지"로 인식
 ```
 
@@ -244,6 +244,6 @@ $T kill ses_xxx                         # 세션 삭제(자식까지)
 - 소스: https://github.com/pinion05/opencode-team (`SKILL.md`, `scripts/`, `references/`)
 - **최신 유지**: 작업 전 `git -C ~/.agents/skills/opencode-team pull` 로 원격과 비교. 버전은 frontmatter `version` ↔ git 태그.
 - **수정·배포**: ① `version` 올림(버그 수정=패치, 워크플로 추가=마이너, 구조 변경=메이저) ② `CHANGELOG.md` ③ 커밋+태그+푸시
-- 이 스킬은 스스로 성장합니다. 사용 중 불편·잘못된 정보·최적화 포인트가 있으면 수정하고 푸시하세요. 실측은 `references/` 에.
+- 이 스킬은 스스로 성장합니다. 사용 중 불편·잘못된 정보·최적화 포인트가 있으면 **그 자리에서 gh 이슈로 올린다** (직접 수정·푸시 금지):
+  `gh issue create -R pinion05/opencode-team --title "[스킬] …" --body "상황/기대/실측/제안"`. 실측은 `references/` 에.
 - 텍스트 다이어트: 설명을 늘리기보다 모순을 고치거나 전용 스크립트(`scripts/`)를 만든다. 수정했으면 `bash scripts/selftest.sh` 로 회귀 확인.
-- OpenCode 에서 안 보이면: `local-skill-search` 의 "OpenCode 노출" 절차(`skill-search.sh oc` / `oc-add opencode-team`).

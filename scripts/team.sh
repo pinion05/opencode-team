@@ -295,9 +295,17 @@ case "$cmd" in
     # 앵커: 보내기 직전의 마지막 메시지 id. 이 뒤의 assistant 텍스트만 출력한다(직전 응답 재출력 방지).
     anchor="$(api session.message.list --param "sessionID=$sid" --param "order=desc" --param "limit=1" \
       | pyin 'import json, sys; d = json.load(sys.stdin).get("data", []); print(d[0].get("id") if d else "")')"
+    try=0; maxtry="${TEAM_FREE_RETRY:-2}"
+    while :; do
     "$0" send "$sid" "${POS[1]}" $( [ -n "${OPTS[--queue]:-}" ] && echo --queue ) >/dev/null
     rc=0; wait_idle "$sid" "$to" || rc=$?
     res=0; out="$(api session.message.list --param "sessionID=$sid" --param "limit=200" | pyin "$SAY_PY" "$anchor" "$t0")" || res=$?
+    # 사용 한도(free-limit / quota)는 잠시 후 풀린다 — 대기 후 재전송(새 메시지). TEAM_FREE_RETRY=0 이면 끔.
+    if [ $res -eq 1 ] && [[ "$out" == *"provider.free-limit"* || "$out" == *"provider.quota"* ]] && [ "$maxtry" -gt "$try" ]; then
+      try=$((try+1)); echo "[team.sh] 사용 한도 — ${TEAM_FREE_WAIT:-20}s 후 재시도 $try/$maxtry" >&2; sleep "${TEAM_FREE_WAIT:-20}"; continue
+    fi
+    break
+    done
     if [ $res -eq 0 ]; then printf '%s\n' "$out"
     elif [ $res -eq 3 ] && [ $rc -eq 0 ]; then err "응답 텍스트가 없습니다 (도구 호출만 하고 끝났거나 아직 실행 중). team.sh info $sid · team.sh read $sid --all"
     elif [ $res -eq 3 ]; then :

@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
 # selftest.sh — team.sh 회귀 테스트(엣지케이스 배터리). 토큰이 드는 검사는 저가 모델 1개 세션만 쓴다.
-# usage: bash scripts/selftest.sh [--model provider/model] [--keep]
+# usage: bash scripts/selftest.sh [--full] [--model provider/model] [--keep]
+#   기본: 모델 호출 0 검사(즉시, 무료).  --full: 모델 호출 검사 포함(무료 라우터는 예산 소진 시 exit 2).
 set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)/team.sh"
 cd "$(dirname "$0")/.." || exit 1          # 상대경로 검사 기준
 W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
-MODEL="${SELFTEST_MODEL:-vibe-proxy/zai-glm-5-3-flash}"   # zai 는 5h quota 에 걸림(실측) — 기본은 vibe-proxy
+MODEL="${SELFTEST_MODEL:-opencode/big-pickle}"   # OpenCode Zen 무료 라우터(cost 0, 도구 호출 확인). zai 는 5h quota 에 걸림(실측)
 KEEP=0
-while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
+FULL=0   # 1 = 모델 호출 검사까지(응답·전달·병렬·스웜·아카이브). 기본은 모델 호출 0 검사만 — 무료 라우터 예산이 작아서(실측).
+while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --full) FULL=1; shift;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
+OC_BIN="${OC_BIN:-$(command -v opencode || true)}"; [ -n "$OC_BIN" ] || [ -x "$HOME/.opencode/bin/opencode" ] && OC_BIN="$HOME/.opencode/bin/opencode"
+raw() { "$OC_BIN" api "$@" 2>/dev/null; }
 TAG="selftest_$(date +%s)_$$"; MADE=(); PASS=0; FAIL=0
-ok()   { PASS=$((PASS+1)); echo "PASS  $1"; }
-bad()  { FAIL=$((FAIL+1)); echo "FAIL  $1 — $2"; }
+# 프리플라이트: 기본 모델이 살아 있나. 무료 라우터 한도 소진은 회귀 실패(exit 1)가 아니라 exit 2 로 구분한다.
+[ "$FULL" = 1 ] || true
+if [ "$FULL" = 1 ]; then
+PF="$("$T" new "selftest preflight" --model "$MODEL" --agent general 2>&1)"; case "$PF" in ses_*) ;; *) echo "PREFLIGHT FAIL: 모델 세션 생성 불가 — $PF"; exit 2;; esac
+MADE+=("$PF"); PFO="$(TEAM_FREE_RETRY=0 "$T" say "$PF" 'Reply exactly: PING' --timeout 60 2>&1)"
+case "$PFO" in *PING*) echo "preflight ok: $MODEL";; *free-limit*|*quota*) echo "PREFLIGHT FAIL: 모델 사용 한도 소진 ($MODEL) — 잠시 후 재시도하거나 SELFTEST_MODEL=provider/model 로 다른 모델 지정"; exit 2;; *) echo "PREFLIGHT FAIL: $PFO"; exit 2;; esac
+fi
+ok()   { PASS=$((PASS+1)); echo "PASS  $1"; FREE_HITS=0; }
+bad()  { FAIL=$((FAIL+1)); echo "FAIL  $1 — $2"
+  case "$2" in *free-limit*|*quota*) FREE_HITS=$((FREE_HITS+1));; *) FREE_HITS=0;; esac
+  if [ "${FREE_HITS:-0}" -ge 2 ]; then echo "모델 사용 한도 연속 소진($MODEL) — 중단합니다 (exit 2). 잠시 후 재시도하거나 SELFTEST_MODEL=provider/model 로 지정하세요."; exit 2; fi; }
 check(){ local name="$1" want="$2" got="$3"; [ "$got" = "$want" ] && ok "$name" || bad "$name" "want=[$want] got=[$got]"; }
 has()  { local name="$1" needle="$2" got="$3"; [[ "$got" == *"$needle"* ]] && ok "$name" || bad "$name" "expected to contain [$needle] got=[$(printf '%s' "$got" | head -c 200)]"; }
 cleanup() {
@@ -21,8 +34,6 @@ cleanup() {
 trap cleanup EXIT
 LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }   # 서브셸에서 부르지 말 것(MADE 가 닿지 않음)
 fails() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name" "expected non-zero exit"; else ok "$name"; fi; }
-OC_BIN="${OC_BIN:-$(command -v opencode || true)}"; [ -n "$OC_BIN" ] || [ -x "$HOME/.opencode/bin/opencode" ] && OC_BIN="$HOME/.opencode/bin/opencode"
-raw() { "$OC_BIN" api "$@" 2>/dev/null; }
 idles() { raw session.message.list --param "sessionID=$1" --param type=idle --param limit=50 | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data",[])))'; }
 
 echo "== 유닛 (say/read 메시지 추출, 모델 호출 없음) =="
@@ -53,7 +64,10 @@ TITLE='q"uo\te $HOME `x` ; rm -rf / — 한글 🚀'
 mk "$TITLE" "ses_${TAG}_a" || { bad "new" "생성 실패: $LAST"; exit 1; }; A=$LAST
 check "new: 지정한 id 로 생성" "ses_${TAG}_a" "$A"
 check "new: 특수문자 제목 보존" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
-mk "variant" "ses_${TAG}_v" --model "${MODEL}#low"; V=$LAST; [ -n "$V" ] && check "new: #low variant 반영" "low" "$("$T" info "$V" | sed -n 's/.*variant: //p')"
+# variant 검사는 variant 가 있는 모델로(기본 무료 라우터 big-pickle 은 variant 없음)
+VM="$("$OC_BIN" models 2>/dev/null | grep -xF -- "${VARIANT_MODEL:-opencode/deepseek-v4.1-flash-free}" || echo "$MODEL")"
+mk "variant" "ses_${TAG}_v" --model "${VM}#low"; V=$LAST
+if [[ "$V" == ses_* ]]; then check "new: #low variant 반영" "low" "$("$T" info "$V" | sed -n 's/.*variant: //p')"; else echo "SOFT  new: #low variant — variant 있는 모델 없음($VM)"; fi
 mk "cwd" "ses_${TAG}_b" --cwd ./scripts; B=$LAST; r=$?
 if [ $r -eq 0 ]; then check "new: 상대 cwd → 절대경로" "$(cd "$(dirname "$0")/.." && pwd)/scripts" "$("$T" info "$B" | sed -n 's/^cwd    : //p')"; else bad "new: 상대 cwd → 절대경로" "$B"; fi
 check "new: 같은 id 재호출 = 멱등" "$A" "$("$T" new "다른 제목" --id "ses_${TAG}_a")"
@@ -68,6 +82,7 @@ PP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api perms","agent":"ge
 v=$(raw session.get --param "sessionID=$PP" | jget '",".join(p.get("effect","") for p in d["data"].get("permissions") or [])'); check "API 자식: permissions 명시 → 반영" "allow" "$v"
 has "PATH 유실에도 OC_BIN 절대경로 해소" "me    :" "$(env PATH=/usr/bin:/bin "$T" whoami 2>&1 | head -1)"
 
+if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
 has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 90)"
 check "wait: idle 즉시 반환" "idle" "$("$T" wait "$A" --timeout 20)"
@@ -149,6 +164,9 @@ o=$("$SW" status "$ST" --parent "$RT"); has "swarm status: 완료 후 idle" "idl
 has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${ST}_1")"
 "$SW" spawn "$W/chunks.txt" --tag "$ST" --parent "$RT" --cap 3 >/dev/null 2>&1; check "swarm 재실행(같은 tag): 자식 수 불변" "2" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
 
+else
+  echo "== 응답 · 전달 · 병렬 · 스웜: 모델 호출 검사는 --full 에서 실행 (건너뜀) =="
+fi
 echo "== 목록 · 검색 · 기타 =="
 mk "$TAG searchme" "ses_${TAG}_s"; SR=$LAST
 has "ls --roots --search: 제목 검색" "$SR" "$("$T" ls --roots --search "$TAG searchme" --limit 100)"
@@ -160,6 +178,7 @@ fails "read: 빈 sid" $T read ""
 fails "send: 빈 텍스트" $T send "$A" ""
 fails "notify: 빈 텍스트" $T notify "$A" ""
 fails "say: 빈 텍스트" $T say "$A" ""
+if [ "$FULL" = 1 ]; then
 ARC=$(timeout 90 opencode run --archived --format json -m "$MODEL" 'Reply exactly: ARC' 2>/dev/null | python3 -c '
 import json,sys
 for l in sys.stdin:
@@ -167,3 +186,4 @@ for l in sys.stdin:
     except Exception: continue
     if e.get("type")=="text": print(e["sessionID"]); break'); MADE+=("$ARC")
 has "archived 세션에도 say 동작" "UNARCH_OK" "$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 90)"
+fi

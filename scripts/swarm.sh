@@ -52,6 +52,8 @@ case "$CMD" in
   models)
     all="$(all_models)"; [ -n "$all" ] || err "opencode models 실패"
     echo "프리셋(기본):"; preset_models | sed 's/^/  /'
+    echo "무료 라우터(cost 0):"
+    grep -xF -- "opencode/big-pickle" <<<"$all" | sed 's/^/  /' || true
     echo "이름에 deepseek|flash 가 든 후보(유료 provider 포함 — --models 로 확인 후 지정):"
     grep -E -i 'deepseek|flash' <<<"$all" | sed 's/^/  /' ;;
   spawn)

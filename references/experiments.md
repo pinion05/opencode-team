@@ -117,17 +117,9 @@ B 에게 팔로업: "subagent 도구로 손자를 띄워라, 안 되면 API 로"
 - R: `RECEIVED=PINEAPPLE-42`, "arrived after my first wait ended (delivered as a user message immediately after WAIT_DONE)".
 - R 의 보고는 부모(오케스트레이터)에게 background-result 로 도착. **왕복 성립.**
 
-## E10. OpenCode 노출 — `skill.use` 정책
+## E10. (제외) 스킬 로드 정책 실험
 
-`~/.agents/skills/opencode-team/` 에 clone 후 `opencode api skill.list` → 3개(기존 스킬만), **`opencode reload` 후에도 3개**.
-로그엔 거부 이유가 없고, frontmatter(`version`/`source`, `>-` 블록, 설명 길이 480자)도 다른 스킬과 같은 형식.
-원인은 `opencode.json` `policies`: `{"action":"skill.use","resource":"*","effect":"deny"}` + 스킬별 allow 3건.
-`{"action":"skill.use","resource":"opencode-team","effect":"allow"}` 추가 → `opencode reload` → `skill.list` 4개,
-세션에 "New skills available: opencode-team" 알림, `skill` 도구로 로드 성공.
-
-**배움**: 스킬이 "있는데 안 보인다"면 ① frontmatter 를 의심하기 전에 ② `skill.use` 정책부터 본다.
-적용 절차는 스킬 공통 사항이라 `local-skill-search` (`skill-search.sh oc` / `oc-add`) 에 있다.
-리로드는 MCP 서버를 잠깐 끊었다가 다시 붙인다(browser·higgsfield 수 초간 unavailable).
+특정 머신의 스킬 로드 정책에 대한 실험이었으나 환경 전용이라 이 저장소에서는 제외한다(2026-12-01). 번호는 참조 유지를 위해 비워둔다.
 
 ## E11. 엣지케이스 배터리 (`scripts/selftest.sh`, 4회 연속)
 

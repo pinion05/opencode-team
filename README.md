@@ -95,7 +95,7 @@ $S status <tag>                            # 워커별 running / idle / failed
 
 **블라인드 테스트.** 스킬 §6만 읽은 서브에이전트가, 지시 없이, 형제를 찾아 메시지를 보냈고 수신자의 보고가 부모에게 돌아왔다. 왕복이 성립한다.
 
-**95개 회귀 검사, 3분.** OpenCode 를 올린 뒤에도 `selftest.sh` 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1.
+**95개 회귀 검사.** 모델 호출 없이 수 초에 돌아가는 41개가 기본이고, `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
 
 **자주 틀리는 것들 - 미리 알려준다:**
 
@@ -106,6 +106,7 @@ $S status <tag>                            # 워커별 running / idle / failed
 | `opencode models \| grep flash` | 유료 provider 14개 혼입 |
 | 전송 후 바로 읽기 | 전송은 즉시 반환. 기다리는 건 `wait` 또는 background-result |
 | API 로 만든 자식 | 부모의 모델·권한을 **상속하지 않는다** - 지정 필수 |
+| 무료 라우터(`opencode/big-pickle`) | `provider.free-limit` - 새 세션의 캐시 안 된 호출이 쌓이면 소진. `say` 는 재시도, selftest 는 exit 2 로 구분 |
 
 ## 04 · All in skill
 
@@ -117,7 +118,7 @@ $S status <tag>                            # 워커별 running / idle / failed
 |---|---|
 | **추가 설치 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버·데몬·API 키도 없다. |
 | **상시 주입 0** | 도구 카탈로그에 도구를 하나도 추가하지 않는다 - MCP 서버는 도구 스키마 전체가 매 턴 주입되지만, 이 스킬은 본문이 **호출될 때만** 로드된다. 평소 상시 비용은 스킬 목록의 설명 560 자. |
-| **폴더 하나 제거 = 완벽 제거** | 14개 파일 전부가 `~/.agents/skills/opencode-team` 안. 설정·캐시·상태 파일을 바깥에 쓰지 않는다. `rm -rf` 하면 끝 - 예외는 allow 목록 설정에 직접 등록했을 때 `opencode.json` 의 `skill.use` 한 줄(무해). |
+| **폴더 하나 제거 = 완벽 제거** | 14개 파일 전부가 `~/.agents/skills/opencode-team` 안. 설정·캐시·상태 파일을 바깥에 쓰지 않는다. `rm -rf` 하면 끝. |
 
 스킬 하나 = 저장소 하나. 로컬 폴더가 곧 git clone 이라 업데이트는 `git pull` 한 줄.
 
@@ -129,7 +130,7 @@ $S status <tag>                            # 워커별 running / idle / failed
 git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-team
 ```
 
-`SKILL.md` 의 `description` 이 로드 트리거다. "다른 세션에 메시지 보내줘", "워커 띄워서 위임", "스웜으로 뿌려서 조사해줘"에 발동한다. 스킬이 **안 보이면** 로드 정책 문제다 - `local-skill-search` 의 "OpenCode 노출" 절차(`skill-search.sh oc-add opencode-team`)로 등록한다. 서브에이전트에게는 `SKILL.md` §6 만 읽게 해도 충분하다.
+`SKILL.md` 의 `description` 이 로드 트리거다. "다른 세션에 메시지 보내줘", "워커 띄워서 위임", "스웜으로 뿌려서 조사해줘"에 발동한다. 서브에이전트에게는 `SKILL.md` §6 만 읽게 해도 충분하다.
 
 **레시피** (`SKILL.md` §8)
 
@@ -150,7 +151,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / ls / whoami / siblings / jobs / stop / kill` |
 | [`scripts/swarm.sh`](scripts/swarm.sh) | `models / spawn / status` |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) | 회귀 95검사 / 유닛 7 (모델 호출 없음) |
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) | 회귀 - 기본 41검사(모델 호출 0, 수 초) · `--full` 95검사(기본 `opencode/big-pickle` 무료 라우터) / 유닛 7 |
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
 
 ## 06 · 운영
@@ -160,15 +161,16 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 **검증** - OpenCode 를 올린 뒤 동작이 이상하면:
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본 vibe-proxy 저가 모델, 2~3분
-SELFTEST_MODEL=provider/model bash scripts/selftest.sh            # 모델 지정
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 41개, 수 초
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(95개), 기본 opencode/big-pickle 무료 라우터
+SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
 ```
 
 `session.*` API 가 바뀌었는지는 `opencode api GET /openapi.json` 으로 본다.
 
 **버전 규칙** - 버그 수정 = 패치, 워크플로 추가 = 마이너, 구조 변경 = 메이저. `CHANGELOG.md` 와 git 태그가 `SKILL.md` 의 `version` 과 일치한다.
 
-**스스로 성장하는 스킬** - 사용 중 불편·잘못된 정보·최적화 포인트가 보이면 그 자리에서 수정하고 푸시한다. 단 `SKILL.md` 텍스트는 늘리지 않는다 - 모순을 고치거나 전용 스크립트를 만든다. 수정했으면 `selftest.sh` 로 회귀 확인. 검증 기준은 OpenCode v2.4.3 (2026-12-01).
+**스스로 성장하는 스킬** - 사용 중 불편·잘못된 정보·최적화 포인트가 보이면 **그 자리에서 이슈로 올린다** (`gh issue create -R pinion05/opencode-team --title "[스킬] …" --body "상황/기대/실측/제안"`). 직접 수정·푸시는 하지 않는다 - 관리자가 이슈를 받아 고친다. 고칠 땐 `SKILL.md` 텍스트를 늘리지 않고(모순 수정 또는 전용 스크립트) `selftest.sh` 로 회귀 확인. 검증 기준은 OpenCode v2.4.3 (2026-12-01).
 
 **기여** - 측정을 함께 쌓는다. 새 실측은 `references/experiments.md` 에 번호로, 스웜 기록은 `references/swarm-notes.md` 에 누적한다.
 

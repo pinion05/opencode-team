@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.1 — 2026-12-01
+
+- **자기 개선 원칙 변경**: "그 자리에서 수정하고 푸시" → **"그 자리에서 gh 이슈"** (`gh issue create -R pinion05/opencode-team --title "[스킬] …"`,
+  본문 상황/기대/실측/제안).
+- **특정 환경에만 해당하는 내용 제거**: 외부 스킬 참조와 OpenCode 노출 절차(`skill.use` allow 목록)를 SKILL.md·README 에서 걷어냄.
+- **selftest 기본 모델 → `opencode/big-pickle`** (OpenCode Zen 무료 라우터, cost 0, 도구 호출 확인). vibe-proxy 의존 제거.
+  실측: 무료 한도(`provider.free-limit`)는 슬라이딩 토큰 예산 — 캐시된 가벼운 호출 14연속은 통과하지만 새 세션의
+  캐시 안 된 호출(≈38K)이 쌓이면 소진. 그래서 ① 시작 전 프리플라이트 호출로 한도 소진을 exit 2 로 구분(회귀 실패=1),
+  ② `team.sh say` 는 `provider.free-limit`/`provider.quota` 실패 시 대기 후 재전송(`TEAM_FREE_RETRY`=2, `TEAM_FREE_WAIT`=20s),
+  ③ variant 검사는 variant 있는 무료 모델(`opencode/deepseek-v4.1-flash-free`)로 조건부 — big-pickle 은 variant 없음.
+- `swarm.sh models` 가 무료 라우터를 따로 표시.
+- **selftest 2계층**: 기본 = 모델 호출 0 검사 41개(수 초) · `--full` = 모델 호출 검사 포함 95개. 무료 라우터는 예산이 작아
+  전체 실행이 중간에 소진될 수 있어, 한도 연속 2회면 exit 2 로 중단한다.
+- selftest 기본 모델에서 vibe-proxy 의존 제거.
+
 ## 1.2.0 — 2026-12-01
 
 - README 를 6챕터 설득 구조로 재편: 01 왜 불편한가 → 02 무엇이 달라지는가 → 03 왜 믿을 수 있는가 → 04 All in skill →
@@ -85,7 +100,7 @@
 
 ## 1.0.2 — 2026-12-01
 
-- 스킬 노출 조건(`skill.use` allow 목록) 절차를 `local-skill-search` 로 이동. 이 스킬은 포인터 한 줄만 유지
+- 스킬 노출 조건(`skill.use` allow 목록) 절차를 외부로 이동 (→ 1.2.1 에서 제거, 특정 환경 전용 설정)
   (스킬 설치·노출은 opencode-team 고유 주제가 아님).
 
 ## 1.0.1 — 2026-12-01
