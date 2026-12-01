@@ -129,6 +129,31 @@ B 에게 팔로업: "subagent 도구로 손자를 띄워라, 안 되면 API 로"
 적용 절차는 스킬 공통 사항이라 `local-skill-search` (`skill-search.sh oc` / `oc-add`) 에 있다.
 리로드는 MCP 서버를 잠깐 끊었다가 다시 붙인다(browser·higgsfield 수 초간 unavailable).
 
+## E11. 엣지케이스 배터리 (`scripts/selftest.sh`, 4회 연속)
+
+1회차 56/62 → 수정 후 4회 연속 65/65. 잡은 것과 알게 된 것:
+
+| 케이스 | 결과 |
+|---|---|
+| `new --model nogoodformat` | **세션이 조용히 생성됨**(`nogoodformat/nogoodformat`). prompt 시 `provider.no-route` 로 실패하는데 `say` 는 아무 출력 없이 exit 0. → 생성 전 검증 + `say` 가 `idle.outcome` 으로 실패를 보고 |
+| `new --agent nosuchagent` | 세션 생성됨(agent 미정, 모델 비어 있음). → agent.list 로 검증 |
+| `new --cwd relative` | 서버 **HTTP 500**. → realpath 로 절대경로 해소 + 존재/디렉터리 검사 |
+| `--model p/m#low` | `variant` 필드로 정상 반영(API 실측). 없는 variant 는 거부 |
+| 없는 세션에 모든 명령 | `HTTP 404` + Python traceback → 한 줄 메시지 |
+| `OPENCODE_SESSION_ID` 없는 `ls` | 전체 세션을 뿌렸다 → 루트 기본 |
+| `read --last 0` | 전부 출력(python `[-0:]`) → 거부 |
+| `new ""` / `send sid ""` | 세션/빈 메시지 생성 → 거부 |
+| `kill $OPENCODE_SESSION_ID` | 자기 세션 삭제 가능 → `--force` 없이는 거부 |
+| 같은 msg id 재전송(이미 전달됨) | 메시지 중복 없음. **그런데 세션이 1회 깨어난다**(`idle succeeded` 만 추가, 본문 없음) |
+| idle 세션에 빠른 steer 5개 | **한 번의 실행**으로 처리, 5개 전부 반영 |
+| dormant 2 + wake 1 | 한 실행에서 순서대로 전부 전달 |
+| **병렬 `say` 3개**(같은 세션) | 한 실행에 합쳐짐. 4회 중 1회 모델이 요청 1개를 **누락**(P2 무시). 세 `say` 는 똑같이 합쳐진 응답을 출력 → 세션당 직렬 |
+| `say` 직후 다시 `say` | 직전 응답이 1.5초 안에 끝났으면 재출력(시간 slack 버그) → 마지막 메시지 id 앵커로 수정 |
+| 실행 중 세션에 `say --timeout 4` | 124 + "아직 실행 중" (수정 전엔 "텍스트 없음" exit 1 로 오보) |
+| `stop` 후 | 대기 중이던 steer 는 inbox 에 **남음**(다음 실행 때 전달) — 정리하려면 `cancel` |
+| 아카이브 세션(`opencode run --archived`)에 `say` | 동작(자동 아카이브 해제) |
+| `say` 경쟁(전송 직후 `wait` 가 시작 전 반환?) | 15회 연속 + 배터리 4회 × ~13회 호출에서 **미관찰**. 보장은 아니라 `say` 는 "텍스트 없음"을 별도 코드로 구분 |
+
 ## team.sh 를 만들면서 잡은 버그 (다시 만들 때 참고)
 
 1. `timeout "$to" api …` → `api` 는 셸 함수라 `timeout` 이 못 찾음. `timeout "$to" opencode api …`.

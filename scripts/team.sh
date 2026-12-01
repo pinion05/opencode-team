@@ -1,33 +1,56 @@
 #!/usr/bin/env bash
 # team.sh — OpenCode 멀티세션/서브에이전트 헬퍼 (`opencode api` 래퍼)
 # 검증 환경: OpenCode v2.4.3 (2026-12). 서버 HTTP API 가 바뀌면 깨질 수 있다.
-# https://github.com/pinion05/opencode-team
+# https://github.com/pinion05/opencode-team   (회귀 테스트: scripts/selftest.sh)
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 usage: team.sh <command> [args]
-  new      <title> [--agent general|explore|build|plan] [--model provider/model]
-                      [--parent ses_...] [--id ses_...] [--cwd dir]   세션 생성 → id 출력
-  send     <ses_id> "<text>" [--queue] [--no-resume] [--id msg_...]     메시지 전송 (기본 steer, 즉시 반환)
-  notify   <ses_id> "<text>" [--label "짧은라벨"] [--no-resume]           synthetic 통지 (사용자가 안 친 user-role 메시지)
-  say      <ses_id> "<text>" [--timeout 180] [--queue]                   send + wait + 응답 출력 (동기 질의)
-  wait     <ses_id> [--timeout 180]                                       idle 될 때까지 블록 → running/idle
-  read     <ses_id> [--last N] [--all] [--tools]                          응답 읽기 (기본: 마지막 assistant 텍스트)
-  inbox    <ses_id>                                                       아직 전달 안 된 항목
-  cancel   <ses_id> <msg_id>                                              inbox 항목 취소
-  ls       [--parent ses_...] [--roots] [--search text] [--limit N]      자식(기본: 내 자식)/루트 세션 목록
-  whoami                                                              내 세션 id + 부모 id
-  siblings                                                            같은 부모를 둔 다른 세션 (서브에이전트용)
-  info     [ses_id]                                                  id·parent·제목·모델·실행상태 (기본: 내 세션)
-  jobs     [ses_id]                                                  백그라운드 잡 (ses_id 주면 자식까지)
-  stop     <ses_id>                                                  실행 중인 세션 중단 (interrupt)
-  kill     <ses_id>                                                  세션 삭제 (자식까지)
+  new      <제목> [--agent general|explore|build|plan] [--model provider/model[#variant]]
+                      [--parent ses_...] [--id ses_...] [--cwd dir]      세션 생성 → id 출력
+  send     <ses_id> "<텍스트>" [--queue] [--no-resume] [--id msg_...]      메시지 전송 (기본 steer, 즉시 반환)
+  notify   <ses_id> "<텍스트>" [--label "짧은라벨"] [--no-resume]            synthetic 통지 (사용자가 안 친 user-role 메시지)
+  say      <ses_id> "<텍스트>" [--timeout 180] [--queue]                    send + wait + 응답 출력 (동기 질의)
+  wait     <ses_id> [--timeout 180]                                          idle 될 때까지 블록 → running/idle
+  read     <ses_id> [--last N] [--all] [--tools]                             응답 읽기 (기본: 마지막 assistant 텍스트)
+  inbox    <ses_id>                                                           아직 전달 안 된 항목
+  cancel   <ses_id> <msg_id>                                                  inbox 항목 취소
+  ls       [--parent ses_...] [--roots] [--search 텍스트] [--limit N]        자식(기본: 내 자식, 세션 밖이면 루트) 목록
+  whoami                                                                내 세션 id + 부모 id
+  siblings                                                              같은 부모를 둔 다른 세션 (서브에이전트용)
+  info     [ses_id]                                                      id·parent·제목·모델·실행상태·마지막 실행 결과
+  jobs     [ses_id]                                                      백그라운드 잡 (ses_id 주면 자식까지)
+  stop     <ses_id> [--force]                                            실행 중단 (자기 자신은 --force 필요)
+  kill     <ses_id> [--force]                                            세션 삭제(자식까지) (자기 자신은 --force 필요)
 EOF
   exit 1
 }
 
-api() { opencode api "$@"; }
+# 에러 출력 + exit 1. 메시지가 비면(업스트림 에러가 이미 출력된 경우) 조용히 종료.
+err() { [ -n "${1:-}" ] && echo "[team.sh] $*" >&2; exit 1; }
+
+# opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout.
+api() {
+  local out rc=0
+  out="$(opencode api "$@" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -q '^HTTP [0-9]'; then
+    err "opencode api ${1:-} 실패: $(printf '%s\n' "$out" | tr '\n' ' ' | cut -c1-240)"
+  fi
+  printf '%s\n' "$out"
+}
+
+# 파이프 리더: pyin '<python 본문>' [args...] — stdin JSON 으로 본문 실행. 빈 입력이면 조용히 1.
+pyin() {
+  python3 -c 'import io, sys
+body, args = sys.argv[1], sys.argv[2:]
+raw = sys.stdin.read()
+if not raw.strip():
+    sys.exit(1)
+sys.stdin = io.StringIO(raw)
+sys.argv = [sys.argv[0]] + args
+exec(body)' "$1" "${@:2}"
+}
 
 # 객체 조립: "key=value" 인자들을 JSON 객체로 (값이 @json: 로 시작하면 원본 JSON)
 jobj() {
@@ -43,31 +66,77 @@ print(json.dumps(out, ensure_ascii=False))
 PY
 }
 
-id_of() { python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])'; }
-
-state_of() {  # "json.dumps(time)" → running/idle
-  python3 -c '
-import json, sys
-t = json.loads(sys.argv[1]) if sys.argv[1] and sys.argv[1] != "{}" else {}
-b, i = t.get("busy"), t.get("idle")
-print("running" if (b and (not i or b > i)) else "idle")
-' "$1"
+# 플래그 파서: POS=위치 인자, OPTS[--x]=값 (값 없는 플래그는 1)
+POS=(); declare -A OPTS=()
+parse_flags() {  # parse_flags "값없는플래그 나열" "$@"
+  local bools=" $1 "; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --*) ;;
+      *) POS+=("$1"); shift; continue;;
+    esac
+    if [[ "$bools" == *" $1 "* ]]; then OPTS["$1"]=1; shift
+    else [ $# -ge 2 ] || err "$1 에 값이 필요합니다"; OPTS["$1"]="$2"; shift 2; fi
+  done
 }
 
-# wait_idle <sid> <timeout>  → 0: idle 도달, 124: 타임아웃(아직 실행 중)
+# wait_idle <sid> <timeout> → 0: idle 도달, 124: 타임아웃(아직 실행 중)
 wait_idle() {
   local sid="$1" to="$2" rc=0
   timeout "$to" opencode api experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || err "experimental.session.wait 실패 (세션 id 확인): $sid"
   return $rc
 }
 
-list_sessions() {  # stdin: session.list JSON [, 제외할 id]
-  python3 -c '
+# --model provider/model[#variant] → 검증된 Model.Ref JSON
+model_json() {
+  local m="$1" p id v="" out
+  [[ "$m" == */* ]] || err "--model 은 provider/model[#variant] 형식: $m"
+  p="${m%%/*}"; id="${m#*/}"
+  if [[ "$id" == *"#"* ]]; then v="${id#*#}"; id="${id%%#*}"; fi
+  out="$(api model.list | pyin '
 import json, sys
-skip = sys.argv[1] if len(sys.argv) > 1 else ""
-d = json.load(sys.stdin)
-for s in d.get("data", []):
-    if s.get("id") == skip:
+p, i, v = sys.argv[1:4]
+data = json.load(sys.stdin).get("data", [])
+same = [x for x in data if x.get("providerID") == p]
+hit = [x for x in same if i in (x.get("id"), x.get("modelID"))]
+if not hit:
+    if not same:
+        sys.exit("--model: provider 없음: %s" % p)
+    ids = sorted({m for x in same for m in (x.get("id"), x.get("modelID")) if m})
+    sys.exit("--model: %s/%s 없음 — 이 provider 의 모델: %s" % (p, i, ", ".join(ids[:30])))
+if v:
+    vs = [x.get("id") for x in (hit[0].get("variants") or [])]
+    if v not in vs:
+        sys.exit("--model: variant #%s 없음 (가능: %s)" % (v, vs))
+    print(json.dumps({"providerID": p, "id": i, "variant": v}))
+else:
+    print(json.dumps({"providerID": p, "id": i}))
+' "$p" "$id" "$v" 2>&1)" || err "$out"
+  printf '%s' "$out"
+}
+
+validate_agent() {
+  local out
+  out="$(api agent.list | pyin '
+import json, sys
+ids = [a["id"] for a in json.load(sys.stdin).get("data", [])]
+if sys.argv[1] not in ids:
+    sys.exit("agent 없음: %s (가능: %s)" % (sys.argv[1], ", ".join(ids)))
+' "$1" 2>&1)" || err "$out"
+}
+
+guard_self() {  # $1 = 대상 세션 id
+  if [ "$1" = "${OPENCODE_SESSION_ID:-}" ] && [ -z "${OPTS[--force]:-}" ]; then
+    err "자기 자신($1)에게는 쓸 수 없습니다 — 현재 실행이 끊깁니다. 정 필요하면 --force"
+  fi
+}
+
+SESSIONS_PY='
+import json, sys
+me = sys.argv[1]
+for s in json.load(sys.stdin).get("data", []):
+    if s.get("id") == me:
         continue
     t = s.get("time", {})
     b, i = t.get("busy"), t.get("idle")
@@ -75,124 +144,38 @@ for s in d.get("data", []):
     m = s.get("model") or {}
     mid = (m.get("providerID") or "") + "/" + (m.get("id") or "")
     print("%-36s %-8s %-28s %s" % (s.get("id"), st, mid, (s.get("title") or "")[:60]))
-' "${1:-}"
-}
+'
 
-cmd="${1:-}"; [ -n "$cmd" ] || usage; shift
-
-case "$cmd" in
-  new)
-    title="${1:?}"; shift
-    agent="general"; model=""; parent=""; id=""; cwd=""
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --agent) agent="$2"; shift 2;;
-        --model) model="$2"; shift 2;;
-        --parent) parent="$2"; shift 2;;
-        --id) id="$2"; shift 2;;
-        --cwd) cwd="$2"; shift 2;;
-        *) echo "unknown flag $1" >&2; exit 1;;
-      esac
-    done
-    b=("title=$title" "agent=$agent")
-    [ -n "$model" ] && b+=("model=@json:{\"providerID\":\"${model%%/*}\",\"id\":\"${model#*/}\"}")
-    [ -n "$parent" ] && b+=("parentID=$parent")
-    [ -n "$id" ] && b+=("id=$id")
-    [ -n "$cwd" ] && b+=("location=@json:{\"directory\":\"$cwd\"}")
-    api session.create -d "$(jobj "${b[@]}")" | id_of
-    ;;
-
-  send)
-    sid="${1:?}"; text="${2:?}"; shift 2
-    queue=0; noresume=0; mid=""
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --queue) queue=1; shift;;
-        --no-resume) noresume=1; shift;;
-        --id) mid="$2"; shift 2;;
-        *) echo "unknown flag $1" >&2; exit 1;;
-      esac
-    done
-    b=("text=$text")
-    [ $queue = 1 ] && b+=("delivery=queue")
-    [ $noresume = 1 ] && b+=("resume=@json:false")
-    [ -n "$mid" ] && b+=("id=$mid")
-    api session.prompt --param "sessionID=$sid" -d "$(jobj "${b[@]}")" \
-      | python3 -c 'import json,sys; d=json.load(sys.stdin)["data"]; print(d["id"], d["delivery"])'
-    ;;
-
-  notify)
-    sid="${1:?}"; text="${2:?}"; shift 2
-    label=""; noresume=0
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --label) label="$2"; shift 2;;
-        --no-resume) noresume=1; shift;;
-        *) echo "unknown flag $1" >&2; exit 1;;
-      esac
-    done
-    b=("text=$text")
-    [ -n "$label" ] && b+=("description=$label")
-    [ $noresume = 1 ] && b+=("resume=@json:false")
-    api session.synthetic --param "sessionID=$sid" -d "$(jobj "${b[@]}")" | id_of
-    ;;
-
-  say)
-    sid="${1:?}"; text="${2:?}"; shift 2
-    to=180; queue=0
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --timeout) to="$2"; shift 2;;
-        --queue) queue=1; shift;;
-        *) echo "unknown flag $1" >&2; exit 1;;
-      esac
-    done
-    t0=$(( $(date +%s%3N) - 1500 ))
-    qs=(); [ $queue = 1 ] && qs+=(--queue)
-    "$0" send "$sid" "$text" "${qs[@]}" >/dev/null
-    rc=0; wait_idle "$sid" "$to" || rc=$?
-    api session.message.list --param "sessionID=$sid" --param "limit=200" | python3 -c '
+# 앵커 메시지($1) 이후의 메시지에서 추출. exit 0: assistant 텍스트 · 1: 실행 실패(사유 출력) · 2: 중단 · 3: 텍스트 없음
+SAY_PY='
 import json, sys
-t0 = int(sys.argv[1])
-d = json.load(sys.stdin)
-ms = sorted(d.get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
+anchor, t0 = sys.argv[1], int(sys.argv[2])
+ms = sorted(json.load(sys.stdin).get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
+if anchor and any(m.get("id") == anchor for m in ms):
+    ms = ms[[m.get("id") for m in ms].index(anchor) + 1:]
+else:
+    ms = [m for m in ms if m.get("time", {}).get("created", 0) >= t0]
+texts, idle = [], None
 for m in ms:
-    if m.get("type") != "assistant" or m.get("time", {}).get("created", 0) < t0:
-        continue
-    for p in m.get("content", []):
-        if p.get("type") == "text" and p.get("text", "").strip():
-            print(p["text"])
-' "$t0"
-    [ $rc = 0 ] || { echo "[team.sh] timeout after ${to}s — session still running; retry: team.sh read $sid" >&2; exit 124; }
-    ;;
+    if m.get("type") == "assistant":
+        texts += [p["text"] for p in m.get("content", []) if p.get("type") == "text" and p.get("text", "").strip()]
+    elif m.get("type") == "idle":
+        idle = m
+if texts:
+    print("\n".join(texts)); sys.exit(0)
+if idle and idle.get("outcome") == "failed":
+    e = idle.get("error") or {}
+    print("run failed: %s: %s" % (e.get("type"), e.get("message"))); sys.exit(1)
+if idle and idle.get("outcome") == "interrupted":
+    print("run interrupted"); sys.exit(2)
+sys.exit(3)
+'
 
-  wait)
-    sid="${1:?}"; shift
-    to=180
-    while [ $# -gt 0 ]; do case "$1" in --timeout) to="$2"; shift 2;; *) echo "unknown flag $1" >&2; exit 1;; esac; done
-    rc=0; wait_idle "$sid" "$to" || rc=$?
-    st=$(state_of "$(api session.get --param "sessionID=$sid" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["data"].get("time", {})))')")
-    echo "$st"
-    [ $rc = 0 ] || { echo "[team.sh] timeout after ${to}s" >&2; exit 124; }
-    ;;
-
-  read)
-    sid="${1:?}"; shift
-    last=1; mode="last"; tools=0
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --last) last="$2"; mode="last"; shift 2;;
-        --all) mode="all"; shift;;
-        --tools) tools=1; shift;;
-        *) echo "unknown flag $1" >&2; exit 1;;
-      esac
-    done
-    api session.message.list --param "sessionID=$sid" --param "limit=200" | python3 -c '
+READ_PY='
 import json, sys
 mode, last, tools = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
-d = json.load(sys.stdin)
-ms = sorted(d.get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
-out = []
+ms = sorted(json.load(sys.stdin).get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
+out, idle = [], None
 for m in ms:
     t = m.get("type")
     if t == "user":
@@ -207,72 +190,20 @@ for m in ms:
                 parts.append("  [tool %s] %s" % (p.get("tool"), json.dumps(st.get("input"), ensure_ascii=False)[:160]))
         if parts:
             out.append(("assistant", "\n".join(parts)))
+    elif t == "idle":
+        idle = m
 if mode == "all":
     for role, text in out:
         print("--- %s\n%s" % (role, text))
 else:
     for role, text in [o for o in out if o[0] == "assistant"][-last:]:
         print("--- %s\n%s" % (role, text))
-' "$mode" "$last" "$tools"
-    ;;
-
-  inbox)
-    sid="${1:?}"
-    api session.inbox.list --param "sessionID=$sid" | python3 -c '
-import json, sys
-for x in json.load(sys.stdin).get("data", []):
-    p = x.get("payload") or {}
-    txt = (p.get("text") or x.get("text") or "")[:80].replace("\n", " ")
-    print(x["id"], x["type"], x.get("delivery"), "|", txt)
+if idle and idle.get("outcome") != "succeeded":
+    e = idle.get("error") or {}
+    print("[last run: %s%s]" % (idle.get("outcome"), (" — %s: %s" % (e.get("type"), e.get("message"))) if e else ""))
 '
-    ;;
 
-  cancel)
-    sid="${1:?}"; mid="${2:?}"
-    api session.inbox.cancel --param "sessionID=$sid" --param "inboxID=$mid" >/dev/null && echo "cancelled $mid"
-    ;;
-
-  ls)
-    parent="${OPENCODE_SESSION_ID:-}"; roots=0; search=""; limit=50
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --parent) parent="$2"; shift 2;;
-        --roots) roots=1; shift;;
-        --search) search="$2"; shift 2;;
-        --limit) limit="$2"; shift 2;;
-        *) echo "unknown flag $1" >&2; exit 1;;
-      esac
-    done
-    args=(--param "limit=$limit")
-    if [ $roots = 1 ]; then args+=(--param "parentID=null"); elif [ -n "$parent" ]; then args+=(--param "parentID=$parent"); fi
-    [ -n "$search" ] && args+=(--param "search=$search")
-    api session.list "${args[@]}" | list_sessions
-    ;;
-
-  whoami)
-    sid="${OPENCODE_SESSION_ID:-}"
-    [ -n "$sid" ] || { echo "OPENCODE_SESSION_ID not set — run inside an OpenCode session" >&2; exit 1; }
-    api session.get --param "sessionID=$sid" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)["data"]
-print("me    :", d.get("id"))
-print("parent:", d.get("parentID") or "(root session)")
-print("title :", d.get("title"))
-'
-    ;;
-
-  siblings)
-    me="${OPENCODE_SESSION_ID:-}"
-    [ -n "$me" ] || { echo "OPENCODE_SESSION_ID not set — run inside an OpenCode session" >&2; exit 1; }
-    parent=$(api session.get --param "sessionID=$me" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"].get("parentID") or "")')
-    [ -n "$parent" ] || { echo "(root session — no siblings)"; exit 0; }
-    api session.list --param "parentID=$parent" | list_sessions "$me"
-    ;;
-
-  info)
-    sid="${1:-${OPENCODE_SESSION_ID:-}}"
-    [ -n "$sid" ] || { echo "usage: team.sh info <ses_id>" >&2; exit 1; }
-    api session.get --param "sessionID=$sid" | python3 -c '
+INFO_PY='
 import json, sys
 d = json.load(sys.stdin)["data"]
 t = d.get("time", {})
@@ -287,12 +218,160 @@ print("cwd    :", (d.get("location") or {}).get("directory"))
 print("state  :", st)
 print("tokens :", json.dumps(d.get("tokens")))
 '
+
+cmd="${1:-}"; [ -n "$cmd" ] || usage; shift
+
+case "$cmd" in
+  new)
+    parse_flags "" "$@"
+    [ ${#POS[@]} -ge 1 ] && [ -n "${POS[0]}" ] || err "usage: new <제목> [--agent A] [--model provider/model] [--parent ses_] [--id ses_] [--cwd dir]"
+    id="${OPTS[--id]:-}"
+    [ -z "$id" ] || [[ "$id" == ses_* ]] || err "--id 는 ses_ 로 시작해야 합니다: $id"
+    validate_agent "${OPTS[--agent]:-general}"
+    b=("title=${POS[0]}" "agent=${OPTS[--agent]:-general}")
+    [ -z "${OPTS[--model]:-}" ] || b+=("model=@json:$(model_json "${OPTS[--model]}")")
+    [ -z "${OPTS[--parent]:-}" ] || b+=("parentID=${OPTS[--parent]}")
+    [ -z "$id" ] || b+=("id=$id")
+    if [ -n "${OPTS[--cwd]:-}" ]; then
+      d="$(realpath -e -- "${OPTS[--cwd]}" 2>/dev/null)" || err "--cwd: 디렉터리 없음: ${OPTS[--cwd]}"
+      [ -d "$d" ] || err "--cwd: 디렉터리가 아님: $d"
+      b+=("location=@json:{\"directory\":\"$d\"}")
+    fi
+    api session.create -d "$(jobj "${b[@]}")" | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
+    ;;
+
+  send)
+    parse_flags "--queue --no-resume" "$@"
+    [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: send <ses_id> \"<텍스트>\" [--queue] [--no-resume] [--id msg_]"
+    b=("text=${POS[1]}")
+    [ -z "${OPTS[--queue]:-}" ] || b+=("delivery=queue")
+    [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=@json:false")
+    [ -z "${OPTS[--id]:-}" ] || b+=("id=${OPTS[--id]}")
+    api session.prompt --param "sessionID=${POS[0]}" -d "$(jobj "${b[@]}")" \
+      | pyin 'import json, sys; d = json.load(sys.stdin)["data"]; print(d["id"], d["delivery"])'
+    ;;
+
+  notify)
+    parse_flags "--no-resume" "$@"
+    [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: notify <ses_id> \"<텍스트>\" [--label 라벨] [--no-resume]"
+    b=("text=${POS[1]}")
+    [ -z "${OPTS[--label]:-}" ] || b+=("description=${OPTS[--label]}")
+    [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=@json:false")
+    api session.synthetic --param "sessionID=${POS[0]}" -d "$(jobj "${b[@]}")" \
+      | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
+    ;;
+
+  say)
+    parse_flags "--queue" "$@"
+    [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: say <ses_id> \"<텍스트>\" [--timeout N] [--queue]"
+    sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
+    t0=$(( $(date +%s%3N) - 500 ))
+    # 앵커: 보내기 직전의 마지막 메시지 id. 이 뒤의 assistant 텍스트만 출력한다(직전 응답 재출력 방지).
+    anchor="$(api session.message.list --param "sessionID=$sid" --param "order=desc" --param "limit=1" \
+      | pyin 'import json, sys; d = json.load(sys.stdin).get("data", []); print(d[0].get("id") if d else "")')"
+    "$0" send "$sid" "${POS[1]}" $( [ -n "${OPTS[--queue]:-}" ] && echo --queue ) >/dev/null
+    rc=0; wait_idle "$sid" "$to" || rc=$?
+    res=0; out="$(api session.message.list --param "sessionID=$sid" --param "limit=200" | pyin "$SAY_PY" "$anchor" "$t0")" || res=$?
+    if [ $res -eq 0 ]; then printf '%s\n' "$out"
+    elif [ $res -eq 3 ] && [ $rc -eq 0 ]; then err "응답 텍스트가 없습니다 (도구 호출만 하고 끝났거나 아직 실행 중). team.sh info $sid · team.sh read $sid --all"
+    elif [ $res -eq 3 ]; then :
+    else err "$out"; fi
+    [ $rc -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s)" >&2; exit 124; }
+    ;;
+
+  wait)
+    parse_flags "" "$@"
+    [ ${#POS[@]} -ge 1 ] || err "usage: wait <ses_id> [--timeout N]"
+    sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
+    rc=0; wait_idle "$sid" "$to" || rc=$?
+    api session.get --param "sessionID=$sid" | pyin '
+import json, sys
+d = json.load(sys.stdin)["data"]
+t = d.get("time", {})
+b, i = t.get("busy"), t.get("idle")
+print("running" if (b and (not i or b > i)) else "idle")
+'
+    [ $rc -eq 0 ] || { echo "[team.sh] timeout after ${to}s" >&2; exit 124; }
+    ;;
+
+  read)
+    parse_flags "--all --tools" "$@"
+    [ ${#POS[@]} -ge 1 ] || err "usage: read <ses_id> [--last N] [--all] [--tools]"
+    last="${OPTS[--last]:-1}"
+    [[ "$last" =~ ^[1-9][0-9]*$ ]] || err "--last 는 1 이상의 정수: $last"
+    api session.message.list --param "sessionID=${POS[0]}" --param "limit=200" \
+      | pyin "$READ_PY" "$([ -n "${OPTS[--all]:-}" ] && echo all || echo last)" "$last" "$([ -n "${OPTS[--tools]:-}" ] && echo 1 || echo 0)"
+    ;;
+
+  inbox)
+    parse_flags "" "$@"
+    [ ${#POS[@]} -ge 1 ] || err "usage: inbox <ses_id>"
+    api session.inbox.list --param "sessionID=${POS[0]}" | pyin '
+import json, sys
+for x in json.load(sys.stdin).get("data", []):
+    p = x.get("payload") or {}
+    txt = (p.get("text") or x.get("text") or "")[:80].replace("\n", " ")
+    print(x["id"], x["type"], x.get("delivery"), "|", txt)
+'
+    ;;
+
+  cancel)
+    parse_flags "" "$@"
+    [ ${#POS[@]} -ge 2 ] || err "usage: cancel <ses_id> <msg_id>"
+    api session.inbox.cancel --param "sessionID=${POS[0]}" --param "inboxID=${POS[1]}" >/dev/null && echo "cancelled ${POS[1]}"
+    ;;
+
+  ls)
+    parse_flags "--roots" "$@"
+    if [ -n "${OPTS[--parent]:-}" ]; then parent="${OPTS[--parent]}"
+    elif [ -n "${OPTS[--roots]:-}" ] || [ -z "${OPENCODE_SESSION_ID:-}" ]; then parent="null"
+    else parent="$OPENCODE_SESSION_ID"; fi
+    args=(--param "limit=${OPTS[--limit]:-50}" --param "parentID=$parent")
+    [ -z "${OPTS[--search]:-}" ] || args+=(--param "search=${OPTS[--search]}")
+    api session.list "${args[@]}" | pyin "$SESSIONS_PY" ""
+    ;;
+
+  whoami)
+    parse_flags "" "$@"
+    sid="${OPENCODE_SESSION_ID:-}"
+    [ -n "$sid" ] || err "OPENCODE_SESSION_ID 가 없습니다 — OpenCode 세션 안에서 실행하세요"
+    api session.get --param "sessionID=$sid" | pyin '
+import json, sys
+d = json.load(sys.stdin)["data"]
+print("me    :", d.get("id"))
+print("parent:", d.get("parentID") or "(root session)")
+print("title :", d.get("title"))
+'
+    ;;
+
+  siblings)
+    parse_flags "" "$@"
+    me="${OPENCODE_SESSION_ID:-}"
+    [ -n "$me" ] || err "OPENCODE_SESSION_ID 가 없습니다 — OpenCode 세션 안에서 실행하세요"
+    parent="$(api session.get --param "sessionID=$me" | pyin 'import json, sys; print(json.load(sys.stdin)["data"].get("parentID") or "")')"
+    [ -n "$parent" ] || { echo "(root session — no siblings)"; exit 0; }
+    api session.list --param "parentID=$parent" | pyin "$SESSIONS_PY" "$me"
+    ;;
+
+  info)
+    parse_flags "" "$@"
+    sid="${POS[0]:-${OPENCODE_SESSION_ID:-}}"
+    [ -n "$sid" ] || err "usage: info <ses_id>"
+    api session.get --param "sessionID=$sid" | pyin "$INFO_PY"
+    api session.message.list --param "sessionID=$sid" --param "type=idle" --param "limit=1" | pyin '
+import json, sys
+d = json.load(sys.stdin).get("data", [])
+if d:
+    m = d[0]; e = m.get("error") or {}
+    print("last run:", m.get("outcome"), ("— %s: %s" % (e.get("type"), e.get("message"))) if e else "")
+'
     ;;
 
   jobs)
-    sid="${1:-}"; args=()
-    [ -n "$sid" ] && args+=(--param "sessionID=$sid" --param "descendants=true")
-    api experimental.job.list "${args[@]}" | python3 -c '
+    parse_flags "" "$@"
+    args=()
+    [ -z "${POS[0]:-}" ] || args+=(--param "sessionID=${POS[0]}" --param "descendants=true")
+    api experimental.job.list "${args[@]}" | pyin '
 import json, sys
 for j in json.load(sys.stdin).get("data", []):
     print("%-34s %-9s %-10s %-36s %s" % (str(j.get("id")), str(j.get("kind")), str(j.get("status")), str(j.get("sessionID")), str(j.get("title") or j.get("command") or "")[:70]))
@@ -300,14 +379,18 @@ for j in json.load(sys.stdin).get("data", []):
     ;;
 
   stop)
-    sid="${1:?}"
-    api session.interrupt --param "sessionID=$sid" -d '{}'
+    parse_flags "--force" "$@"
+    [ ${#POS[@]} -ge 1 ] || err "usage: stop <ses_id> [--force]"
+    guard_self "${POS[0]}"
+    api session.interrupt --param "sessionID=${POS[0]}" -d '{}'
     echo
     ;;
 
   kill)
-    sid="${1:?}"
-    api session.remove --param "sessionID=$sid" >/dev/null && echo "deleted $sid"
+    parse_flags "--force" "$@"
+    [ ${#POS[@]} -ge 1 ] || err "usage: kill <ses_id> [--force]"
+    guard_self "${POS[0]}"
+    api session.remove --param "sessionID=${POS[0]}" >/dev/null && echo "deleted ${POS[0]}"
     ;;
 
   *) usage;;

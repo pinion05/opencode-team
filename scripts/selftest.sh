@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# selftest.sh — team.sh 회귀 테스트(엣지케이스 배터리). 토큰이 드는 검사는 저가 모델 1개 세션만 쓴다.
+# usage: bash scripts/selftest.sh [--model provider/model] [--keep]
+set -uo pipefail
+T="$(cd "$(dirname "$0")" && pwd)/team.sh"
+cd "$(dirname "$0")/.." || exit 1          # 상대경로 검사 기준
+W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
+MODEL="zai-coding-plan/glm-5.3-flash"; KEEP=0
+while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
+TAG="selftest_$(date +%s)_$$"; MADE=(); PASS=0; FAIL=0
+ok()   { PASS=$((PASS+1)); echo "PASS  $1"; }
+bad()  { FAIL=$((FAIL+1)); echo "FAIL  $1 — $2"; }
+check(){ local name="$1" want="$2" got="$3"; [ "$got" = "$want" ] && ok "$name" || bad "$name" "want=[$want] got=[$got]"; }
+has()  { local name="$1" needle="$2" got="$3"; [[ "$got" == *"$needle"* ]] && ok "$name" || bad "$name" "expected to contain [$needle] got=[$(printf '%s' "$got" | head -c 200)]"; }
+cleanup() {
+  [ $KEEP = 1 ] || for s in "${MADE[@]:-}"; do [ -n "$s" ] && [ "$s" != "${OPENCODE_SESSION_ID:-}" ] && "$T" kill "$s" >/dev/null 2>&1; done
+  echo "---- pass=$PASS fail=$FAIL"; [ $FAIL -eq 0 ]
+}
+trap cleanup EXIT
+LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }   # 서브셸에서 부르지 말 것(MADE 가 닿지 않음)
+fails() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name" "expected non-zero exit"; else ok "$name"; fi; }
+raw() { opencode api "$@" 2>/dev/null; }
+idles() { raw session.message.list --param "sessionID=$1" --param type=idle --param limit=50 | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data",[])))'; }
+
+echo "== 검증(세션 안 생김) =="
+fails "new: 잘못된 모델 형식"       $T new x --model nogoodformat
+fails "new: 없는 모델"              $T new x --model zai-coding-plan/nope
+fails "new: 없는 provider"          $T new x --model nope/nope
+fails "new: 없는 variant"           $T new x --model "$MODEL#ultra"
+fails "new: 없는 agent"             $T new x --agent nosuchagent
+fails "new: 잘못된 id"              $T new x --id bad_id
+fails "new: 없는 cwd"               $T new x --cwd /nonexistent/dir
+fails "new: 파일을 cwd"             $T new x --cwd /etc/hostname
+fails "new: 빈 제목"                $T new ""
+fails "new: 없는 부모"              $T new x --parent ses_doesnotexist0000000000
+fails "info: 없는 세션"             $T info ses_doesnotexist0000000000
+fails "read: --last 0"              $T read ses_doesnotexist0000000000 --last 0
+fails "read: --last abc"            $T read ses_doesnotexist0000000000 --last abc
+fails "kill: 자기 자신"             $T kill "${OPENCODE_SESSION_ID:-ses_doesnotexist0000000000}"
+X=ses_doesnotexist0000000000
+has "에러가 한 줄" "opencode api session.get 실패" "$("$T" info $X 2>&1 | head -1)"
+
+echo "== 생성 =="
+TITLE='q"uo\te $HOME `x` ; rm -rf / — 한글 🚀'
+mk "$TITLE" "ses_${TAG}_a" || { bad "new" "생성 실패: $LAST"; exit 1; }; A=$LAST
+check "new: 지정한 id 로 생성" "ses_${TAG}_a" "$A"
+check "new: 특수문자 제목 보존" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
+mk "variant" "ses_${TAG}_v" --model "${MODEL}#low"; V=$LAST; [ -n "$V" ] && check "new: #low variant 반영" "low" "$("$T" info "$V" | sed -n 's/.*variant: //p')"
+mk "cwd" "ses_${TAG}_b" --cwd ./scripts; B=$LAST; r=$?
+if [ $r -eq 0 ]; then check "new: 상대 cwd → 절대경로" "$(cd "$(dirname "$0")/.." && pwd)/scripts" "$("$T" info "$B" | sed -n 's/^cwd    : //p')"; else bad "new: 상대 cwd → 절대경로" "$B"; fi
+check "new: 같은 id 재호출 = 멱등" "$A" "$("$T" new "다른 제목" --id "ses_${TAG}_a")"
+check "new: 멱등 — 제목 안 바뀜" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
+
+echo "== 응답 =="
+has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 90)"
+check "wait: idle 즉시 반환" "idle" "$("$T" wait "$A" --timeout 20)"
+BIG="START-$(python3 -c 'print(r"가나다 \"q\" \\ $x 🚀" * 1500)')-END"
+MID=$("$T" send "$A" "$BIG") && has "send: 30k 다중줄 텍스트" "steer" "$MID"
+"$T" wait "$A" --timeout 60 >/dev/null; has "read --all: 큰 텍스트 보존" "-END" "$("$T" read "$A" --all | head -c 400000)"
+"$T" send "$A" 'Run the shell command `pwd` and then say absolutely nothing. Do not output any text.' >/dev/null; "$T" wait "$A" --timeout 60 >/dev/null
+o=$("$T" say "$A" 'Run the shell command `pwd` and then say absolutely nothing. Do not output any text.' --timeout 60 2>&1); r=$?
+[ $r -eq 1 ] && has "say: 텍스트 없는 응답 → exit 1" "응답 텍스트가 없습니다" "$o" || bad "say: 텍스트 없는 응답 → exit 1" "rc=$r out=[$o]"
+BRK=$(raw session.create -d '{"title":"broken","agent":"general","model":{"providerID":"nope","id":"nope"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])'); MADE+=("$BRK")
+o=$("$T" say "$BRK" "hi" --timeout 60 2>&1); r=$?; [ $r -eq 1 ] && has "say: 고장 모델 → run failed" "run failed" "$o" || bad "say: 고장 모델 → run failed" "rc=$r out=[$o]"
+has "info: last run 실패 표시" "last run: failed" "$("$T" info "$BRK")"
+
+echo "== 전달 =="
+n0=$(idles "$A")
+for i in 1 2 3 4 5; do "$T" send "$A" "STEER_$i: remember the word S$i ." >/dev/null; done
+"$T" wait "$A" --timeout 90 >/dev/null
+all=$("$T" read "$A" --all); for i in 1 2 3 4 5; do has "rapid steer: S$i 전달" "S$i" "$all"; done
+check "rapid steer: 한 번의 실행으로 처리" "$((n0+1))" "$(idles "$A")"
+"$T" send "$A" "DORMANT_A (reply DORMANT_A_SEEN)" --no-resume >/dev/null; "$T" send "$A" "DORMANT_B (reply DORMANT_B_SEEN)" --no-resume >/dev/null
+check "inbox: dormant 2건 대기" "2" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
+"$T" send "$A" "WAKE (reply WAKE_SEEN)" >/dev/null; "$T" wait "$A" --timeout 90 >/dev/null
+all=$("$T" read "$A" --all); has "dormant+wake: A" "DORMANT_A_SEEN" "$all"; has "dormant+wake: B" "DORMANT_B_SEEN" "$all"; has "dormant+wake: wake" "WAKE_SEEN" "$all"
+check "inbox: 전달 후 비어 있음" "0" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
+IDEM="msg_${TAG}_idem"; n0=$(idles "$A"); r1=$("$T" send "$A" "IDEM first" --id "$IDEM"); "$T" wait "$A" --timeout 60 >/dev/null
+r2=$("$T" send "$A" "IDEM again" --id "$IDEM"); sleep 1
+has "멱등 msg id: 원본 반환(새 메시지 없음)" "$IDEM" "$r2"
+check "멱등 msg id: 메시지 중복 없음" "1" "$(raw session.message.list --param "sessionID=$A" --param type=user --param limit=200 | python3 -c 'import json,sys; print(sum(1 for m in json.load(sys.stdin).get("data",[]) if m.get("id")=="'"$IDEM"'"))')"
+check "멱등 msg id: 그래도 세션은 1회 깨어남" "$((n0+2))" "$(idles "$A")"
+"$T" cancel "$A" "$IDEM" >/dev/null 2>&1 && ok "cancel: 이미 전달된 항목 = no-op" || bad "cancel: 이미 전달된 항목 = no-op" "에러"
+has "queue: idle 세션엔 즉시 전달" "QUEUE_OK" "$("$T" say "$A" 'Reply exactly: QUEUE_OK' --queue --timeout 90)"
+"$T" notify "$A" "NOTICE test" --label "n" --no-resume >/dev/null; has "notify --no-resume: inbox 에 synthetic" "synthetic" "$("$T" inbox "$A")"
+NID=$("$T" inbox "$A" | awk '{print $1}'); "$T" cancel "$A" "$NID" >/dev/null; check "cancel: inbox 비움" "0" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
+
+echo "== 병렬 · 타임아웃 · 중단 =="
+has "say: 직전 응답이 재출력되지 않음" "SOLO_B_OK" "$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 90)"
+o=$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 90); [[ "$o" != *SOLO_B_OK* ]] && bad "say: 직전 응답이 재출력되지 않음" "$o" || ok "say: 직전 응답이 재출력되지 않음(2연속)"
+# 병렬 say 는 보장 대상이 아님(한 실행에 합쳐져 모델이 일부 요청을 누락 — 실측). 각 호출이 에러 없이 끝나는지만 본다.
+for i in 1 2 3; do ( "$T" say "$A" "Reply exactly: P${i}_OK" --timeout 90 >"$W/ot_p$i" 2>&1; echo $? >"$W/rc_p$i" ) & done; wait
+for i in 1 2 3; do [ "$(cat "$W/rc_p$i")" = 0 ] && [ -s "$W/ot_p$i" ] && ok "병렬 say ×3: 호출 $i 정상 종료" || bad "병렬 say ×3: 호출 $i 정상 종료" "rc=$(cat "$W/rc_p$i") out=[$(head -c 120 "$W/ot_p$i")]"; done
+n=0; for i in 1 2 3; do grep -q "P${i}_OK" "$W"/ot_p* && n=$((n+1)); done; echo "NOTE  병렬 say: 토큰 $n/3 이 응답에 보임 (3 미만이면 모델이 일부 요청을 누락한 것 — 세션당 say 는 직렬로)"; rm -rf "$W"
+"$T" send "$A" 'Run shell (timeout 60000): sleep 40; echo DONE . Then reply FINISHED.' >/dev/null; sleep 3
+o=$("$T" say "$A" 'Reply exactly: LATE' --timeout 4 2>&1); r=$?; [ $r -eq 124 ] && has "say: 실행 중 타임아웃 → exit 124" "아직 실행 중" "$o" || bad "say: 실행 중 타임아웃 → exit 124" "rc=$r out=[$o]"
+o=$("$T" wait "$A" --timeout 2 2>/dev/null); r=$?; [ $r -eq 124 ] && check "wait: 타임아웃 시 running 출력" "running" "$o" || bad "wait: 타임아웃 시 running 출력" "rc=$r out=[$o]"
+has "stop: 실행 중 세션 중단" '"interrupted":true' "$("$T" stop "$A")"; sleep 1
+check "interrupt 후 대기 steer 는 inbox 에 남음" "1" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
+for m in $("$T" inbox "$A" | awk '{print $1}'); do "$T" cancel "$A" "$m" >/dev/null; done
+has "info: last run interrupted" "last run: interrupted" "$("$T" info "$A")"
+has "read: 마지막 실행 상태 표시" "[last run: interrupted]" "$("$T" read "$A")"
+
+echo "== 목록 · 검색 · 기타 =="
+mk "$TAG searchme" "ses_${TAG}_s"; SR=$LAST
+has "ls --roots --search: 제목 검색" "$SR" "$("$T" ls --roots --search "$TAG searchme" --limit 100)"
+has "ls: 루트 목록에 내 세션" "$OPENCODE_SESSION_ID" "$(env -u OPENCODE_SESSION_ID "$T" ls --roots --limit 100)"
+has "whoami" "me    : $OPENCODE_SESSION_ID" "$("$T" whoami)"
+"$T" jobs "$A" >/dev/null 2>&1 && ok "jobs: 정상" || bad "jobs: 정상" "에러"
+fails "send: 빈 텍스트" $T send "$A" ""
+fails "notify: 빈 텍스트" $T notify "$A" ""
+fails "say: 빈 텍스트" $T say "$A" ""
+ARC=$(timeout 90 opencode run --archived --format json -m "$MODEL" 'Reply exactly: ARC' 2>/dev/null | python3 -c '
+import json,sys
+for l in sys.stdin:
+    try: e=json.loads(l)
+    except Exception: continue
+    if e.get("type")=="text": print(e["sessionID"]); break'); MADE+=("$ARC")
+has "archived 세션에도 say 동작" "UNARCH_OK" "$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 90)"

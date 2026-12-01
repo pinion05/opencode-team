@@ -51,6 +51,7 @@ OpenCode 에서 clone 후에도 스킬이 안 보이면 스킬 노출 정책(`sk
 ```
 SKILL.md                    개념·통로·방법·레시피·함정 (본문)
 scripts/team.sh             헬퍼 CLI (new/send/say/notify/wait/read/inbox/ls/siblings/…)
+scripts/selftest.sh         회귀 테스트 — 65개 검사, 1~2분, 저가 모델 ~13회 호출
 references/api.md           opencode api 치트시트 (검증된 요청/응답 형태)
 references/experiments.md   실험 기록 (무엇을 했고 무엇을 봤나)
 CHANGELOG.md                버전별 변경
