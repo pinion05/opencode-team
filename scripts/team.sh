@@ -11,7 +11,7 @@ usage: team.sh <command> [args]
                       [--parent ses_...] [--id ses_...] [--cwd dir]      세션 생성 → id 출력
   send     <ses_id> "<텍스트>" [--queue] [--no-resume] [--id msg_...]      메시지 전송 (기본 steer, 즉시 반환; --id 있으면 무응답 시 1회 재시도)
   notify   <ses_id> "<텍스트>" [--label "짧은라벨"] [--no-resume]            synthetic 통지 (사용자가 안 친 user-role 메시지)
-  say      <ses_id> "<텍스트>" [--timeout 180] [--queue]                    send + wait + 응답 출력 (동기 질의)
+  say      <ses_id> "<텍스트>" [--timeout 180] [--queue]                    send + wait + 응답 출력 (동기 질의; --queue 는 현재 실행이 끝난 뒤)
   wait     <ses_id> [--timeout 180]                                          idle 될 때까지 블록 → running/idle
   read     <ses_id> [--last N] [--all] [--tools]                             응답 읽기 (기본: 마지막 assistant 텍스트)
   inbox    <ses_id>                                                           아직 전달 안 된 항목
@@ -84,32 +84,45 @@ sys.argv = [sys.argv[0]] + args
 exec(body)' "$1" "${@:2}"
 }
 
-# 객체 조립: "key=value" 인자들을 JSON 객체로 (값이 @json: 로 시작하면 원본 JSON)
+# 객체 조립: "key=value" 인자들을 JSON 객체로. 값이 프로세스별 무작위 토큰($JMARK)으로 시작하면 원본 JSON.
+#   예전엔 고정 접두사 "@json:" 이라 그걸로 시작하는 사용자 텍스트가 객체로 변조됐다(이슈 #30). 사용자 텍스트는 항상 문자열로 간다.
+JMARK="@json:$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n'):"
 jobj() {
-  "$PY" - "$@" <<'PY'
-import json, sys
+  JMARK="$JMARK" "$PY" - "$@" <<'PY'
+import json, os, sys
 out = {}
+mark = os.environ["JMARK"]
 for a in sys.argv[1:]:
     if not a:
         continue
     k, _, v = a.partition("=")
-    out[k] = json.loads(v[6:]) if v.startswith("@json:") else v
+    out[k] = json.loads(v[len(mark):]) if v.startswith(mark) else v
 print(json.dumps(out, ensure_ascii=False))
 PY
 }
 
-# 플래그 파서: POS=위치 인자, OPTS[--x]=값 (값 없는 플래그는 1)
+# 플래그 파서: POS=위치 인자, OPTS[--x]=값 (값 없는 플래그는 1). '--k=v' 형식과 옵션 종결자 '--'(이후는 전부 위치 인자)를 지원.
+#   parse_flags "값없는플래그 나열" "값플래그 나열" "$@" — 값 플래그 목록에 없는 --x 는 에러(조용히 버리지 않는다, 이슈 #27).
 POS=(); declare -A OPTS=()
-parse_flags() {  # parse_flags "값없는플래그 나열" "$@"
-  local bools=" $1 "; shift
+parse_flags() {  # parse_flags "<bools>" "<vals>" "$@"
+  local bools=" $1 " vals=" $2 " k end=0; shift 2
   while [ $# -gt 0 ]; do
-    case "$1" in
-      --*) ;;
-      *) POS+=("$1"); shift; continue;;
-    esac
-    if [[ "$bools" == *" $1 "* ]]; then OPTS["$1"]=1; shift
-    else [ $# -ge 2 ] || err "$1 에 값이 필요합니다"; OPTS["$1"]="$2"; shift 2; fi
+    if [ "$1" = "--" ] && [ "$end" = 0 ]; then end=1; shift; continue; fi
+    if [ "$end" = 0 ] && [[ "$1" == --* ]]; then
+      k="${1%%=*}"
+      if [[ "$bools" == *" $k "* ]]; then OPTS["$k"]=1; shift; continue; fi
+      if [[ "$vals" == *" $k "* ]]; then
+        if [[ "$1" == *=* ]] && [ -n "${1#*=}" ]; then OPTS["$k"]="${1#*=}"; shift
+        else [ $# -ge 2 ] && [ -n "${2:-}" ] || err "$k 에 값이 필요합니다"; OPTS["$k"]="$2"; shift 2; fi
+        continue
+      fi
+      err "unknown flag $k"
+    fi
+    POS+=("$1"); shift
   done
+}
+argc() {  # argc <최소> <최대> — 초과 위치 인자는 조용히 버리지 않는다(이슈 #27)
+  [ ${#POS[@]} -ge "$1" ] && [ ${#POS[@]} -le "$2" ] || err "위치 인자는 $1~$2 개인데 ${#POS[@]}개가 왔다 — 텍스트가 '-' 로 시작하면 앞에 -- 를 붙이세요"
 }
 
 # wait_idle <sid> <timeout> → 0: idle 도달, 124: 타임아웃(아직 실행 중)
@@ -236,7 +249,7 @@ for m in ms:
                 parts.append(p["text"].strip())
             elif tools and p.get("type") == "tool":
                 st = p.get("state", {})
-                parts.append("  [tool %s] %s" % (p.get("tool"), json.dumps(st.get("input"), ensure_ascii=False)[:160]))
+                parts.append("  [tool %s] %s" % (p.get("name") or p.get("tool"), json.dumps(st.get("input"), ensure_ascii=False)[:160]))   # 필드는 name (구버전은 tool)
         if parts:
             out.append(("assistant", "\n".join(parts)))
     elif t == "idle":
@@ -272,33 +285,35 @@ cmd="${1:-}"; [ -n "$cmd" ] || usage; shift
 
 case "$cmd" in
   new)
-    parse_flags "" "$@"
+    parse_flags "" "--agent --model --parent --id --cwd" "$@"; argc 1 1
     [ ${#POS[@]} -ge 1 ] && [ -n "${POS[0]}" ] || err "usage: new <제목> [--agent A] [--model provider/model] [--parent ses_] [--id ses_] [--cwd dir]"
     id="${OPTS[--id]:-}"
     [ -z "$id" ] || [[ "$id" == ses_* ]] || err "--id 는 ses_ 로 시작해야 합니다: $id"
     validate_agent "${OPTS[--agent]:-general}"
     b=("title=${POS[0]}" "agent=${OPTS[--agent]:-general}")
-    if [ -n "${OPTS[--model]:-}" ]; then b+=("model=@json:$(model_json "${OPTS[--model]}")")
-    else cfg_load_silent; [ -z "${WORKER_MODEL:-}" ] || b+=("model=@json:$(model_json "$WORKER_MODEL")"); fi
+    if [ -n "${OPTS[--model]:-}" ]; then b+=("model=${JMARK}$(model_json "${OPTS[--model]}")")
+    else cfg_load_silent; [ -z "${WORKER_MODEL:-}" ] || b+=("model=${JMARK}$(model_json "$WORKER_MODEL")"); fi
     [ -z "${OPTS[--parent]:-}" ] || b+=("parentID=${OPTS[--parent]}")
     [ -z "$id" ] || b+=("id=$id")
     if [ -n "${OPTS[--cwd]:-}" ]; then
-      d="$(realpath -e -- "${OPTS[--cwd]}" 2>/dev/null)" || err "--cwd: 디렉터리 없음: ${OPTS[--cwd]}"
+      cw="${OPTS[--cwd]/#\~/$HOME}"   # ~ 확장. 상대경로는 현재 디렉터리 기준
+      d="$(realpath -e -- "$cw" 2>/dev/null)" || err "--cwd: 디렉터리 없음: ${OPTS[--cwd]}"
       [ -d "$d" ] || err "--cwd: 디렉터리가 아님: $d"
-      b+=("location=@json:{\"directory\":\"$d\"}")
+      b+=("location=${JMARK}$("$PY" -c 'import json,sys; print(json.dumps({"directory": sys.argv[1]}))' "$d")")
     fi
-    api session.create -d "$(jobj "${b[@]}")" | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
+    body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"   # 실패를 삼키면 -d "" 로 요청이 나간다(이슈 #30)
+    api session.create -d "$body" | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
     ;;
 
   send)
-    parse_flags "--queue --no-resume" "$@"
+    parse_flags "--queue --no-resume" "--id" "$@"; argc 2 2
     [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: send <ses_id> \"<텍스트>\" [--queue] [--no-resume] [--id msg_]"
     guard_sid "${POS[0]}"
     b=("text=${POS[1]}")
     [ -z "${OPTS[--queue]:-}" ] || b+=("delivery=queue")
-    [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=@json:false")
+    [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=${JMARK}false")
     [ -z "${OPTS[--id]:-}" ] || b+=("id=${OPTS[--id]}")
-    body="$(jobj "${b[@]}")"
+    body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"
     # 응답 없음(30s)은 일과성 서버 정체가 많다(실측 2026-12-02: 같은 요청의 재전송이 0.2초에 성공).
     # 재시도는 메시지 중복이 없는 --id 가 있을 때만 1회(TEAM_SEND_RETRY 로 횟수, 0=끔). --id 없이는 첫 실패로 종료.
     [[ "${TEAM_SEND_RETRY:-1}" =~ ^[0-9]+$ ]] || err "TEAM_SEND_RETRY 는 0 이상의 정수"
@@ -315,22 +330,26 @@ case "$cmd" in
     ;;
 
   notify)
-    parse_flags "--no-resume" "$@"
+    parse_flags "--no-resume" "--label" "$@"; argc 2 2
     [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: notify <ses_id> \"<텍스트>\" [--label 라벨] [--no-resume]"
     guard_sid "${POS[0]}"
     b=("text=${POS[1]}")
     [ -z "${OPTS[--label]:-}" ] || b+=("description=${OPTS[--label]}")
-    [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=@json:false")
-    api session.synthetic --param "sessionID=${POS[0]}" -d "$(jobj "${b[@]}")" \
+    [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=${JMARK}false")
+    body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"
+    api session.synthetic --param "sessionID=${POS[0]}" -d "$body" \
       | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
     ;;
 
   say)
-    parse_flags "--queue" "$@"
+    parse_flags "--queue" "--timeout" "$@"; argc 2 2
     [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: say <ses_id> \"<텍스트>\" [--timeout N] [--queue]"
     guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
     [[ "$to" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $to"
+    # --queue 는 "현재 실행이 끝난 뒤" 전달이다 — 실행 중인 사이에 앵커를 잡으면 직전 실행의 응답까지 새 답으로 출력된다(이슈 #33).
+    if [ -n "${OPTS[--queue]:-}" ]; then rc0=0; wait_idle "$sid" "$to" || rc0=$?
+      [ "$rc0" -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s) — --queue 는 현재 실행이 끝난 뒤 보냅니다" >&2; exit 124; }; fi
     t0=$(( $(date +%s%3N) - 500 ))
     # 앵커: 보내기 직전의 마지막 메시지 id. 이 뒤의 assistant 텍스트만 출력한다(직전 응답 재출력 방지).
     anchor="$(api session.message.list --param "sessionID=$sid" --param "order=desc" --param "limit=1" \
@@ -354,7 +373,7 @@ case "$cmd" in
     ;;
 
   wait)
-    parse_flags "" "$@"
+    parse_flags "" "--timeout" "$@"; argc 1 1
     [ ${#POS[@]} -ge 1 ] || err "usage: wait <ses_id> [--timeout N]"
     guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
@@ -371,7 +390,7 @@ print("running" if (b and (not i or b > i)) else "idle")
     ;;
 
   read)
-    parse_flags "--all --tools" "$@"
+    parse_flags "--all --tools" "--last" "$@"; argc 1 1
     [ ${#POS[@]} -ge 1 ] || err "usage: read <ses_id> [--last N] [--all] [--tools]"
     guard_sid "${POS[0]}"
     last="${OPTS[--last]:-1}"
@@ -381,7 +400,7 @@ print("running" if (b and (not i or b > i)) else "idle")
     ;;
 
   inbox)
-    parse_flags "" "$@"
+    parse_flags "" "" "$@"; argc 1 1
     [ ${#POS[@]} -ge 1 ] || err "usage: inbox <ses_id>"
     guard_sid "${POS[0]}"
     api session.inbox.list --param "sessionID=${POS[0]}" | pyin '
@@ -394,14 +413,14 @@ for x in json.load(sys.stdin).get("data", []):
     ;;
 
   cancel)
-    parse_flags "" "$@"
+    parse_flags "" "" "$@"; argc 2 2
     [ ${#POS[@]} -ge 2 ] || err "usage: cancel <ses_id> <msg_id>"
     guard_sid "${POS[0]}"
     api session.inbox.cancel --param "sessionID=${POS[0]}" --param "inboxID=${POS[1]}" >/dev/null && echo "cancelled ${POS[1]}"
     ;;
 
   ls)
-    parse_flags "--roots" "$@"
+    parse_flags "--roots" "--parent --search --limit" "$@"; argc 0 0
     if [ -n "${OPTS[--parent]:-}" ]; then parent="${OPTS[--parent]}"
     elif [ -n "${OPTS[--roots]:-}" ] || [ -z "${OPENCODE_SESSION_ID:-}" ]; then parent="null"
     else parent="$OPENCODE_SESSION_ID"; fi
@@ -411,7 +430,7 @@ for x in json.load(sys.stdin).get("data", []):
     ;;
 
   whoami)
-    parse_flags "" "$@"
+    parse_flags "" "" "$@"; argc 0 0
     sid="${OPENCODE_SESSION_ID:-}"
     [ -n "$sid" ] || err "OPENCODE_SESSION_ID 가 없습니다 — OpenCode 세션 안에서 실행하세요"
     api session.get --param "sessionID=$sid" | pyin '
@@ -424,7 +443,7 @@ print("title :", d.get("title"))
     ;;
 
   siblings)
-    parse_flags "" "$@"
+    parse_flags "" "" "$@"; argc 0 0
     me="${OPENCODE_SESSION_ID:-}"
     [ -n "$me" ] || err "OPENCODE_SESSION_ID 가 없습니다 — OpenCode 세션 안에서 실행하세요"
     parent="$(api session.get --param "sessionID=$me" | pyin 'import json, sys; print(json.load(sys.stdin)["data"].get("parentID") or "")')"
@@ -433,7 +452,7 @@ print("title :", d.get("title"))
     ;;
 
   info)
-    parse_flags "" "$@"
+    parse_flags "" "" "$@"; argc 0 1
     sid="${POS[0]:-${OPENCODE_SESSION_ID:-}}"
     [ -n "$sid" ] || err "usage: info <ses_id>"
     guard_sid "$sid"
@@ -448,7 +467,7 @@ if d:
     ;;
 
   jobs)
-    parse_flags "" "$@"
+    parse_flags "" "" "$@"; argc 0 1
     args=()
     [ -z "${POS[0]:-}" ] || { guard_sid "${POS[0]}"; args+=(--param "sessionID=${POS[0]}" --param "descendants=true"); }
     api experimental.job.list "${args[@]}" | pyin '
@@ -459,7 +478,7 @@ for j in json.load(sys.stdin).get("data", []):
     ;;
 
   stop)
-    parse_flags "--force" "$@"
+    parse_flags "--force" "" "$@"; argc 1 1
     [ ${#POS[@]} -ge 1 ] || err "usage: stop <ses_id> [--force]"
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
@@ -468,7 +487,7 @@ for j in json.load(sys.stdin).get("data", []):
     ;;
 
   kill)
-    parse_flags "--force" "$@"
+    parse_flags "--force" "" "$@"; argc 1 1
     [ ${#POS[@]} -ge 1 ] || err "usage: kill <ses_id> [--force]"
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
@@ -476,7 +495,7 @@ for j in json.load(sys.stdin).get("data", []):
     ;;
 
   model)
-    parse_flags "" "$@"
+    parse_flags "" "" "$@"; argc 0 2
     cfg_load
     key="${POS[0]:-all}"; idx="${POS[1]:-}"
     case "$key" in

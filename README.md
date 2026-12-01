@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/github/v/tag/pinion05/opencode-team?style=flat-square" alt="version"></a>
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
-  <img src="https://img.shields.io/badge/selftest-242%20checks-2ea44f?style=flat-square" alt="selftest">
+  <img src="https://img.shields.io/badge/selftest-292%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
   <br/>
   <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
@@ -92,7 +92,7 @@ f = reduce m "최종 10줄"
 $G plan g.spec && $G run g.spec   # run 은 셸 도구의 background 로
 ```
 
-그리고 이게 끝나면: 워커가 **끝날 때마다 부모에게 자동 보고**한다. 폴링은 없다. A 결과를 B에게 넘기는 것도 `send` 한 줄이고, 형제에게 보내면 응답은 그 형제의 부모로 돌아온다. 누가 답을 받는지는 설계 단계에서 정하면 된다.
+그리고 이게 끝나면: `swarm.sh` 워커는 **끝날 때마다 부모(나)에게 자동 보고**한다. 폴링은 없다. `graph.sh` 워커는 부모 없는 루트라 아무도 깨우지 않고, 최종 출력만 한 번에 돌아온다. A 결과를 B에게 넘기는 것도 `send` 한 줄이고, 형제에게 보내면 응답은 그 형제의 부모로 돌아온다. 누가 답을 받는지는 설계 단계에서 정하면 된다.
 
 ## 03 · 왜 믿을 수 있는가
 
@@ -106,7 +106,7 @@ $G plan g.spec && $G run g.spec   # run 은 셸 도구의 background 로
 
 **블라인드 테스트.** 스킬 §6만 읽은 서브에이전트가, 지시 없이, 형제를 찾아 메시지를 보냈고 수신자의 보고가 부모에게 돌아왔다. 왕복이 성립한다.
 
-**242개 회귀 검사.** 모델 호출 없이 약 35초에 돌아가는 183개가 기본이고(세션 없는 CI·도커에서도 돈다 — 세션 의존 검사는 SKIP), `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
+**292개 회귀 검사.** 모델 호출 없이 약 50초에 돌아가는 229개가 기본이고(세션 없는 CI·도커에서도 돈다 — 세션 의존 검사는 SKIP), `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
 
 **자주 틀리는 것들 - 미리 알려준다:**
 
@@ -163,10 +163,10 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | 파일 | 역할 |
 |---|---|
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
-| [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / ls / whoami / siblings / jobs / stop / kill` |
+| [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / cancel / ls / whoami / siblings / info / jobs / stop / kill / model` |
 | [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir` 인라인 청크 |
 | [`scripts/graph.sh`](scripts/graph.sh) | `plan / run` - 팬아웃/팬인 스펙 실행기. 워커는 루트 세션 → 메인에 중간 보고 없음 |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) · [`selftest_swarm.py`](scripts/selftest_swarm.py) | 회귀 - 기본 183검사(모델 호출 0, 약 35초, 세션 밖에서도 가능) · `--full` 242검사(기본 모델은 `model.config`) / 유닛: say·read 본문 7 + 스웜 오케스트레이션·send 재시도 66 + 그래프 38(가짜 서버) |
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) · [`selftest_swarm.py`](scripts/selftest_swarm.py) | 회귀 - 기본 229검사(모델 호출 0, 약 50초, 세션 밖에서도 가능) · `--full` 292검사(기본 모델은 `model.config`) / 유닛: say·read 본문 7 + 스웜 오케스트레이션·send 재시도 66 + 그래프 38(가짜 서버) |
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
 | [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점) |
 
@@ -177,8 +177,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 **검증** - OpenCode 를 올린 뒤 동작이 이상하면:
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 183개, 약 35초 (세션 없는 환경에서도: 세션 의존 검사는 SKIP)
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(242개), 기본 모델은 model.config 의 SELFTEST_MODEL
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 229개, 약 50초 (세션 없는 환경에서도: 세션 의존 검사는 SKIP)
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(292개), 기본 모델은 model.config 의 SELFTEST_MODEL
 SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
 ```
 

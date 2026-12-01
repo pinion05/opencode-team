@@ -64,7 +64,11 @@ elif op == "session.prompt":
     else:
         reply = "ACK results=%d" % txt.count("--- 결과 ")
     sess[sid]["msgs"].append({"id": "a%d" % k, "type": "assistant", "content": [{"type": "text", "text": reply}], "time": {"created": k + 1}})
-    sess[sid]["msgs"].append({"id": "i%d" % k, "type": "idle", "outcome": "succeeded", "time": {"created": k + 2}})
+    if hit("FAKE_FAIL_RUN", sid):   # 실행 실패(outcome=failed): 오류 문구를 답으로 남기고 failed 로 끝난다
+        sess[sid]["msgs"][-1]["content"][0]["text"] = "Error: provider boom (model unavailable)"
+        sess[sid]["msgs"].append({"id": "i%d" % k, "type": "idle", "outcome": "failed", "error": {"type": "ProviderError", "name": "ProviderError", "data": {"message": "provider boom"}}, "time": {"created": k + 3}})
+    else:
+        sess[sid]["msgs"].append({"id": "i%d" % k, "type": "idle", "outcome": "succeeded", "time": {"created": k + 2}})
     out = {"data": {"id": mid, "delivery": "queue" if body.get("delivery") == "queue" else "steer"}}
 elif op == "session.message.list":
     ms = sess[params["sessionID"]]["msgs"]
@@ -273,16 +277,59 @@ check("graph --keep --quiet: exit 0", rc, 0)
 check("graph --keep: 워커 8개 남고 전부 루트", (len(creates("t2")), sorted(str(c.get("parentID")) for c in creates("t2"))), (8, ["None"] * 8))
 has("graph --quiet: 경로만", "최종 출력: " + os.path.join(gw + "k", "final", "final.txt"), out)
 rc, out, err = run([G, "run", spec, "--work", gw + "p", "--models", "p/m1", "--run-id", "t3"], FAKE_FAIL_SEND="ses_gt3_s1_2")
-check("graph 부분 실패: exit 1", rc, 1); has("graph 부분 실패: 실패 1개만", "실패 1개", out); has("graph 부분 실패: 나머지는 끝까지 진행", "ACK results=4", out)
-has("graph 부분 실패: 불완전 경고 배너", "⚠ 실패 1개로 불완전", out)
-m1 = [t for s_, t in st()["prompts"] if s_ == "ses_gt3_mid_1"][0]
-has("graph 부분 실패: 빠진 입력은 '(없음 — 워커 실패)' 로 표시", "(없음 — 워커 실패)", m1)
-has("graph 부분 실패: 리듀서에게 지어내지 말라고 지시(이슈 #11)", "내용을 지어내지 마라", m1)
+check("graph 부분 실패(기본): exit 1", rc, 1)
+check("graph 부분 실패(기본): 입력이 하나라도 없으면 reduce 도 띄우지 않음(이슈 #14, map 과 같은 정책)", [s_ for s_, t in st()["prompts"] if s_.startswith("ses_gt3_mid_")], [])
+has("graph 부분 실패(기본): 실패 2개(워커 1 + 건너뛴 reduce 1)", "⚠ 실패 2개로 불완전", out)
+has("graph 부분 실패(기본): 영향 없는 분기(rev)는 끝까지 진행", "ACK results=2", out)
+has("graph 부분 실패(기본): 센티널 없음", "(없음 —", out) if "(없음 —" in out else has("graph 부분 실패(기전): 센티널 없음", "⚠", out)
+SPEC0 = 'items = lines todo.txt\ns1 = map items "요약 {{n}}/{{N}}" --cap 2\nmid = reduce s1 "묶기" --group 2\none = file note.txt\nrev = map one "리뷰어 {{n}}/{{N}}" --repeat 2\nfinal = reduce mid rev "최종 보고"\n'
+# --allow-partial: 남은 입력으로 진행, 빠진 건 센티널 없이 한 줄로만
+open(spec, "w").write(SPEC0.replace("--group 2", "--group 2 --allow-partial"))
+rc, out, err = run([G, "run", spec, "--work", gw + "a", "--models", "p/m1", "--run-id", "t5"], FAKE_FAIL_SEND="ses_gt5_s1_2")
+check("graph --allow-partial: exit 1(실패는 여전히 보고)", rc, 1); has("graph --allow-partial: 실패 1개", "⚠ 실패 1개로 불완전", out)
+m1 = [t for s_, t in st()["prompts"] if s_ == "ses_gt5_mid_1"][0]
+has("graph --allow-partial: 리듀서 출력이 최종까지 전달(final 은 mid 1 + rev 2 = 3개)", "ACK results=3", out)
+check("graph --allow-partial: 빠진 입력은 프롬프트에 없음(센티널 없음)", ("(없음" in m1, "ACK item: 첫째 할 일" in m1, "ACK item: 셋째 할 일" in m1), (False, True, True))
+has("graph --allow-partial: 누락은 한 줄로만 알림", "원래 입력 3개 중 1개는 워커 실패로 빠져 있다", m1)
+# #34: 실행 실패(outcome=failed)는 성공으로 세지 않고 오류 문구를 결과로 저장하지 않는다
+open(spec, "w").write(SPEC0)
+rc, out, err = run([G, "run", spec, "--work", gw + "r", "--models", "p/m1", "--run-id", "t6"], FAKE_FAIL_RUN="ses_gt6_s1_2")
+check("graph 실행 실패 감지: exit 1", rc, 1); has("graph 실행 실패 감지: 사유에 '워커 실행 실패'", "워커 실행 실패", out)
+check("graph 실행 실패 감지: 오류 문구가 결과로 저장되지 않음", os.path.exists(os.path.join(gw + "r", "out", "s1", "2.txt")), False)
+has("graph 실행 실패 감지: 실패 2개(워커 1 + 그 입력을 기다리던 reduce 1)", "실패 2개", out); has("graph 실행 실패 감지: 실패한 워커는 호출 수에서 빠짐(2+0+2+1=5회)", "워커 5회 호출", out)
+rc, out, err = run([G, "run", spec, "--work", gw + "q", "--models", "p/m1", "--run-id", "t7", "--quiet"], FAKE_FAIL_RUN="ses_gt7_s1_2")
+has("graph --quiet 실패: stdout 에도 흔적(이슈 #15)", "⚠ 실패 2개", out)
+has("graph --quiet 실패: 최종 파일 끝에 실패 목록", "## 실패 목록", open(os.path.join(gw + "q", "final", "final.txt")).read())
+# 파서·옵션 검증(이슈 #12 #16 #17 #18 #24 #31 #32)
+sp = lambda name, text: (open(os.path.join(work, name), "w", encoding="utf-8").write(text), os.path.join(work, name))[1]
+f = sp("bom.spec", "\ufeffa = file note.txt\nb = map a \"q\"\n"); rc, out, err = run([G, "plan", f, "--models", "p/m1"]); check("graph 파서: UTF-8 BOM 제거(#31)", rc, 0)
+f = sp("nonl.spec", "a = file note.txt\nb = map a \"q\""); rc, out, err = run([G, "plan", f, "--models", "p/m1"]); has("graph 파서: 끝 개행 없는 마지막 노드(#16)", "b          map     a", out)
+f = sp("esc.spec", 'a = file note.txt\n' + r'b = map a "compare `x` with \"y\" --cap 2" --cap 3'); rc, out, err = run([G, "plan", f, "--models", "p/m1"])
+check("graph 파서: 지시 안의 이스케이프된 큰따옴표(#17)", rc, 0)
+rc, out, err = run([G, "run", f, "--work", gw + "e", "--models", "p/m1", "--run-id", "t8"]); p8 = [t for s_, t in st()["prompts"] if s_ == "ses_gt8_b_1"][0]
+check("graph 파서: 이스케이프 지시 그대로 전달(--cap 2 는 지시의 일부, 실제 cap 은 3)", ('compare `x` with "y" --cap 2' in p8, '출력은 3줄' in p8), (True, True))
+f = sp("glob.spec", "a = file *.txt"); rc, out, err = run([G, "plan", f, "--models", "p/m1"]); check("graph 파서: 경로가 글롭으로 확장되지 않음(#32)", (rc, "파일 없음: *.txt" in err), (1, True))
+f = sp("unclosed.spec", 'a = file note.txt\nb = map a "q'); rc, out, err = run([G, "plan", f, "--models", "p/m1"]); has("graph 파서: 닫히지 않은 지시", "닫히지 않았다", err)
+for name, text, needle in [("repeat0", 'a = file note.txt\nb = map a "q" --repeat 0', "--repeat 는 1 이상의 정수: 0"),
+                           ("group0", 'a = file note.txt\nb = map a "q"\nc = reduce b "r" --group 0', "--group 는 1 이상의 정수: 0"),
+                           ("cap0", 'a = file note.txt\nb = map a "q" --cap 0', "--cap 는 1 이상의 정수: 0"),
+                           ("nopt", 'a = file note.txt\nb = map a "q" --bogus 1', "알 수 없는 노드 옵션 --bogus"),
+                           ("noval", 'a = file note.txt\nb = map a "q" --cap', "--cap 에 값이 필요합니다"),
+                           ("apmap", 'a = file note.txt\nb = map a "q" --allow-partial', "--allow-partial 은 reduce 전용"),
+                           ("hangul", "한글 = file note.txt", "id 는 영문·숫자·_ 만"),
+                           ("fwd", 'a = reduce b "q"\nb = file note.txt', "전방 참조·순환은 안 된다"),
+                           ("cycle", 'a = reduce a "q"', "전방 참조·순환은 안 된다")]:
+    f = sp(name + ".spec", text); rc, out, err = run([G, "plan", f, "--models", "p/m1"]); check("graph 검증: " + name, (rc, needle in err), (1, True))
+rc, out, err = run([G, "plan", spec, "--cap"]); has("graph 검증: 최상위 옵션 값 없음(#24)", "--cap 에 값이 필요합니다", err)
+rc, out, err = run([G, "plan", spec, "--cap=abc"]); has("graph 검증: --cap=abc", "1 이상의 정수", err)
+rc, out, err = run([G, "plan", spec, "--cap=2", "--models", "p/m1"]); check("graph 검증: --k=v 형식", rc, 0)
+rc, out, err = run([G, "plan", spec, "--bogus", "--models", "p/m1"]); has("graph 검증: 모르는 최상위 플래그", "unknown flag --bogus", err)
+rc, out, err = run([G, "plan", "--", spec, "--models", "p/m1"]); has("graph 검증: '--' 뒤는 전부 위치 인자(2개라서 거절)", "위치 인자는 spec 파일 하나만", err)
 rc, out, err = run([G, "run", spec, "--work", gw + "f", "--models", "p/m1", "--run-id", "t4"], FAKE_FAIL_SEND="*")
 check("graph 전부 실패: exit 1", rc, 1); has("graph 전부 실패: 7개 보고(3+2 워커 + 건너뛴 노드 2)", "실패 7개", out)
 check("graph 전부 실패: 입력이 전부 없는 reduce 는 워커를 안 띄움(지어낸 결과 없음, 이슈 #11)", [s_ for s_, t in st()["prompts"] if s_.startswith(("ses_gt4_mid_", "ses_gt4_final_"))], [])
 has("graph 전부 실패: 불완전 경고 배너", "⚠ 실패 7개로 불완전", out)
-has("graph 전부 실패: 건너뜀 사유", "입력 3개 전부 실패 — 워커 2개를 띄우지 않음", err)
+has("graph 전부 실패: 건너뜀 사유", "입력 3/3개 없음(상위 워커 실패) — reduce 워커 2개를 띄우지 않음", err)
 check("graph 전부 실패: 세션 정리됨", len([x for x in st()["sessions"] if x.startswith("ses_gt4_")]), 0)
 open(os.path.join(work, "big.spec"), "w").write('big = file big.txt\nm = map big "q"\n')
 rc, out, err = run([G, "run", os.path.join(work, "big.spec"), "--work", gw + "b", "--models", "p/m1"])

@@ -3,14 +3,16 @@
 # usage: bash scripts/selftest.sh [--full] [--model provider/model] [--keep]
 #   기본: 모델 호출 0 검사(즉시, 무료).  --full: 모델 호출 검사 포함(무료 라우터는 예산 소진 시 exit 2).
 set -uo pipefail
-T="$(cd "$(dirname "$0")" && pwd)/team.sh"
+T="$(cd "$(dirname "$0")" && pwd)/team.sh"; SW="$(dirname "$T")/swarm.sh"; G="$(dirname "$T")/graph.sh"
 cd "$(dirname "$0")/.." || exit 1          # 상대경로 검사 기준
 W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
 MODEL="${SELFTEST_MODEL:-$(TEAM_QUIET=1 "$T" model test 2>/dev/null)}"   # model.config 의 SELFTEST_MODEL (env/--model 이 우선)
 KEEP=0
 FULL=0   # 1 = 모델 호출 검사까지(응답·전달·병렬·스웜·아카이브). 기본은 모델 호출 0 검사만 — 무료 라우터 예산이 작아서(실측).
 while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --full) FULL=1; shift;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
-OC_BIN="${OC_BIN:-$(command -v opencode || true)}"; [ -n "$OC_BIN" ] || [ -x "$HOME/.opencode/bin/opencode" ] && OC_BIN="$HOME/.opencode/bin/opencode"
+# OC_BIN 해소: 환경값·PATH 를 존중한다. 전엔 'A || B && C' precedence 로 ~/.opencode/bin 이 있으면 무조건 덮어썼다(이슈 #22).
+OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
+if [ -z "$OC_BIN" ]; then for c in "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode" /usr/local/bin/opencode; do [ -x "$c" ] && OC_BIN="$c" && break; done; fi
 raw() { "$OC_BIN" api "$@" 2>/dev/null; }
 # 세션 밖(CI·도커·cron)에서도 돈다: 세션/설정이 있어야만 의미 있는 검사는 SKIP 으로 세고 실패로 세지 않는다(이슈 #8, #10).
 OPENCODE_SESSION_ID="${OPENCODE_SESSION_ID:-}"; SESS=1; [ -n "$OPENCODE_SESSION_ID" ] || SESS=0
@@ -43,6 +45,31 @@ echo "== 유닛 (say/read 메시지 추출, 모델 호출 없음) =="
 unit_out="$(python3 "$(dirname "$T")/selftest_unit.py" "$T")"
 printf '%s\n' "$unit_out"
 PASS=$((PASS + $(printf '%s\n' "$unit_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$unit_out" | grep -c '^FAIL')))
+
+echo "== team.sh 파서·인코딩 (모델 호출 없음) =="
+X0=ses_doesnotexist0000000000
+has "parse: 모르는 플래그는 거절(#27)" "unknown flag --bogus" "$("$T" info "$X0" --bogus 2>&1)"
+has "parse: 초과 위치 인자는 거절(#27)" "위치 인자는 0~1 개" "$("$T" info "$X0" extra 2>&1)"
+has "parse: --k=v 형식(#27)" "opencode api session.message.list" "$("$T" read "$X0" --last=3 2>&1 | head -1)"
+has "parse: '--' 종결자(#28)" "session.prompt 실패" "$("$T" send -- "$X0" "-x" 2>&1 | head -1)"   # -- 뒤는 전부 위치 인자라 1개만 받아 usage 에러(플래그 오류가 아님)
+fails "parse: --id 값 없음" $T send "$X0" x --id
+fails "parse: --queue 는 값 없는 플래그" $T send "$X0" x --queue=1
+has "encode: '@json:' 로 시작하는 제목은 문자열 그대로(#30)" "ses_${TAG}_jj" "$("$T" new '@json:{"a":1}' --id "ses_${TAG}_jj" 2>&1)"; MADE+=("ses_${TAG}_jj")
+check "encode: 제목이 변조되지 않음" '@json:{"a":1}' "$("$T" info "ses_${TAG}_jj" | sed -n 's/^title  : //p')"
+"$T" send "ses_${TAG}_jj" '@json:false' --no-resume >/dev/null 2>&1 && ok "encode: '@json:false' 본문은 문자열로 전송(#30)" || bad "encode: '@json:false' 본문은 문자열로 전송(#30)" "전송 실패"
+mkdir -p "$HOME/.selftest_cwd_$$"; LAST="$("$T" new "cwd~" --id "ses_${TAG}_ct" --cwd "~/.selftest_cwd_$$" 2>&1)"; [[ "$LAST" == ses_* ]] && MADE+=("$LAST")
+check "new: --cwd '~' 확장(#20)" "$HOME/.selftest_cwd_$$" "$("$T" info "ses_${TAG}_ct" | sed -n 's/^cwd    : //p')"; rmdir "$HOME/.selftest_cwd_$$" 2>/dev/null || true
+has "new: --cwd 안의 따옴표는 JSON 주입이 안 됨(#30)" "디렉터리 없음" "$("$T" new x --id "ses_${TAG}_inj" --cwd '/tmp/opencode/q","x":"y' 2>&1)"
+check "new: 주입 시도로 세션 안 생김" "0" "$("$T" ls --roots --search "x" --limit 1 2>/dev/null | grep -c "ses_${TAG}_inj")"
+
+echo "== swarm split/models 견고성 (모델 호출 없음) =="
+W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
+rm -rf "$W/sp2"; "$SW" split README.md 3 "$W/sp2" >/dev/null; "$SW" split README.md 2 "$W/sp2" >/dev/null
+check "split: 재실행하면 옛 조각을 지움(#25)" "2" "$(ls "$W/sp2" | wc -l | tr -d ' ')"
+seq 1 400 | awk '{print "line " $1}' > "$W/big.txt"; "$SW" split "$W/big.txt" 120 "$W/sp3" >/dev/null
+o=$("$SW" spawn --chunk-dir "$W/sp3" --task t --dry-run | grep '^--- #' | sed -n '11p;100p;101p')
+check "spawn --chunk-dir: 100조각 이상 번호순(#26)" "chunk_11.txt|chunk_100.txt|chunk_101.txt" "$(echo "$o" | awk -F "[()]" '{for (i = 2; i <= NF; i += 2) if ($i ~ /^chunk_/) print $i}' | paste -sd'|')"
+has "models: 프리셋 목록은 비어도 계속 출력(#23)" "이름에" "$("$SW" models 2>&1)"
 
 echo "== 유닛: swarm 오케스트레이션 · send 재시도 (가짜 서버, 모델 호출 없음) =="
 swarm_out="$(python3 "$(dirname "$T")/selftest_swarm.py" "$(cd "$(dirname "$0")/.." && pwd)")"
@@ -171,6 +198,11 @@ for i in 1 2 3 4 5; do "$T" send "$A" "STEER_$i: remember the word S$i ." >/dev/
 all=$("$T" read "$A" --all); for i in 1 2 3 4 5; do has "rapid steer: S$i 전달" "S$i" "$all"; done
 # 실행 수는 모델 속도에 달렸다(실측: 빠른 모델은 첫 steer 에 바로 답해 2번의 실행이 됨) — 경성 검사는 전달(위)만, 실행 수는 관측.
 echo "NOTE  rapid steer: $(( $(idles "$A") - n0 ))번의 실행으로 처리 (1 이면 한 실행에 합류, 2 여도 유실은 없음)"
+ot=$("$T" read "$A" --all --tools | grep -c '\[tool None\]'); [ "$ot" = 0 ] && ok "read --tools: 도구 이름이 None 이 아님(#13)" || bad "read --tools: 도구 이름이 None 이 아님(#13)" "$("$T" read "$A" --all --tools | grep '\[tool None\]' | head -1)"
+has "read --tools: 도구 이름 표시(#13)" "[tool shell]" "$("$T" read "$A" --all --tools)"
+"$T" send "$A" 'Run shell (timeout 60000): sleep 8; echo BASE . Then reply exactly BASEQ_OK.' >/dev/null; sleep 2
+o=$("$T" say "$A" 'Reply exactly: QQ_OK' --queue --timeout 150 2>&1); has "say --queue: 새 답 출력(#33)" "QQ_OK" "$o"
+[[ "$o" != *BASEQ_OK* ]] && ok "say --queue: 실행 중 세션에 보내도 직전 실행의 응답은 출력 안 함(#33)" || bad "say --queue: 실행 중 세션에 보내도 직전 실행의 응답은 출력 안 함(#33)" "$o"
 "$T" send "$A" "DORMANT_A (reply DORMANT_A_SEEN)" --no-resume >/dev/null; "$T" send "$A" "DORMANT_B (reply DORMANT_B_SEEN)" --no-resume >/dev/null
 check "inbox: dormant 2건 대기" "2" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
 "$T" send "$A" "WAKE (reply WAKE_SEEN)" >/dev/null; "$T" wait "$A" --timeout 150 >/dev/null

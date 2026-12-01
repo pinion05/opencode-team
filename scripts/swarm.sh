@@ -55,6 +55,7 @@ all_models() { "${OC_BIN:-opencode}" models 2>/dev/null | grep -v '^$' || true; 
 preset_models() {  # model.config 의 SWARM_MODELS 중 실제 존재하는 것만
   local all m; all="$(all_models)"
   for m in $("$T" model swarm 2>/dev/null); do grep -qxF -- "$m" <<<"$all" && printf '%s\n' "$m"; done
+  return 0   # 프리셋이 하나도 없어도 실패가 아니다 — 목록은 계속 출력(이슈 #23)
 }
 blank() { [[ "$1" =~ ^[[:space:]]*$ ]]; }
 dispatched() {  # 세션에 user 메시지가 1개라도 있으면 이미 투입된 것. 조회 실패·빈 세션은 "아직"으로 본다(보내는 쪽이 안전 — 같은 msg id 는 중복 안 됨)
@@ -69,7 +70,8 @@ gaps() {  # "1 2 4" → "#3 " : 1..최댓값 사이에 빠진 번호(= 생성이
 case "$CMD" in
   models)
     all="$(all_models)"; [ -n "$all" ] || err "opencode models 실패"
-    echo "프리셋(기본):"; preset_models | sed 's/^/  /'
+    echo "프리셋(기본):"; n=0; while IFS= read -r m; do [ -n "$m" ] && { echo "  $m"; n=$((n+1)); } done < <(preset_models)
+    [ "$n" -gt 0 ] || echo "  (없음 — model.config 의 SWARM_MODELS 이 비어 있거나 설치된 모델이 없다. --models 로 지정)"
     echo "무료(model.config FREE_MODELS):"
     for m in $("$T" model free 2>/dev/null); do grep -qxF -- "$m" <<<"$all" && echo "  $m"; done
     echo "이름에 deepseek|flash 가 든 후보(유료 provider 포함 — --models 로 확인 후 지정):"
@@ -80,6 +82,7 @@ case "$CMD" in
     [ -f "$SRC" ] || err "파일 없음: $SRC"
     [[ "$N" =~ ^[1-9][0-9]*$ ]] || err "N 은 1 이상의 정수: $N"
     mkdir -p "$OUT" || err "outdir 를 만들 수 없음: $OUT"
+    rm -f "$OUT"/chunk_*.txt   # 옛 조각이 남으면 spawn 이 섞인 내용을 투입한다(이슈 #25)
     # 목표 지점(줄 수 × k/N)에서 가장 가까운 빈 줄(±6줄)에서 자른다 — 문단·표가 덜 잘린다. 경계의 빈 줄은 버리고 빈 조각은 만들지 않는다.
     awk -v N="$N" -v OUT="$OUT" '
       { L[NR] = $0 }
@@ -128,11 +131,11 @@ case "$CMD" in
       [ -n "$PREFIX" ] || PREFIX="$(basename "$CDIR")"
       while IFS= read -r f; do
         if [ -s "$f" ]; then ITEMS+=("$f"); else echo "[swarm.sh] 빈 파일 건너뜀: $f" >&2; fi
-      done < <(find "$CDIR" -maxdepth 1 -type f ! -name '.*' ${EXT:+-name "*.$EXT"} | LC_ALL=C sort)
+      done < <(find "$CDIR" -maxdepth 1 -type f ! -name '.*' ${EXT:+-name "*.$EXT"} | sort -V)   # -V: chunk_100 이 chunk_11 뒤에 오도록(이슈 #26)
     else
       [ -z "$TASK$PREFIX" ] || err "--task/--title 은 --chunk-dir 와 함께 씁니다"
       [ -n "$FILE" ] && [ -f "$FILE" ] || err "usage: swarm.sh spawn <chunks.txt> [...]  또는  --chunk-dir <dir> --task \"할 일\""
-      while IFS= read -r line; do
+      while IFS= read -r line || [ -n "$line" ]; do   # 끝에 개행이 없는 마지막 줄도 읽는다
         blank "$line" || [[ "$line" =~ ^[[:space:]]*# ]] && continue
         if [[ "$line" == *" :: "* ]]; then ITEMS+=("$line"); TITLES+=("${line%% :: *}"); BODIES+=("${line#* :: }")
         else ITEMS+=("$line"); TITLES+=("${line:0:30}"); BODIES+=("$line"); fi
