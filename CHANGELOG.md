@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.1 — 2026-12-02
+
+- **§6.5 손자 띄우기 실측 승격.** depth-2 실측: 워커가 손자 생성(`parent=워커`)→전송→수신→요약→부모 보고 전 과정 성공.
+  손자 `background-result` 는 부모(워커)에게 도착하고, 부모 `kill` 시 손자도 함께 삭제됨(재삭제 404). 2-hop 이상도 이 경로로 가능하지만
+  `swarm.sh` 는 여전히 depth-1 전용 → 계층 그래프는 이슈 #1.
+- **§9.10 강화 — `opencode` PATH 함정.** zsh 비로그인 셸에서 `opencode` 는 `command not found` (실측 2026-12-02).
+  `team.sh` 는 `OC_BIN` 을 스스로 해소하므로 직접 호출 대신 그것을 쓰고, 불가피하면 `"$HOME/.local/bin/opencode"` 절대경로.
+  오퍼레이션명은 `session.message.list` 이며 `message.list` 는 없다(JSON 아니면 오타).
+- **§7 타임라인 레시피 추가.** `session.get` 의 `time` 은 비어 있어 완료 시각 검증에 못 쓴다.
+  `session.message.list` 의 `user.created` → 마지막 `idle.created` 로 시작·종료·outcome 을 읽는 스니펫 문서화.
+
 ## 1.3.0 — 2026-12-01
 
 - **`model.config` - 유일한 모델 지정 지점.** 스킬 폴더 안에 두는 bash 형식 설정: `SWARM_MODELS`(스웜 프리셋, 라운드로빈) ·

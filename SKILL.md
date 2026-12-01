@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.3.0
+version: 1.3.1
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -152,11 +152,15 @@ opencode api session.prompt --param sessionID=ses_형제 -d '{"text":"…"}'
 4. 반드시 `[from …]` 으로 자기를 밝혀라. 수신자에게는 그냥 user 메시지로 보인다.
    형제 목록에는 **과거에 띄운 자식들도 전부** 섞여 나온다(블라인드 테스트에서 지적됨). 대상은 제목으로
    고르거나, 오케스트레이터가 역할별 고정 id(`--id ses_team_reviewer`)로 만들어 id 를 프롬프트에 직접 넘겨라.
-5. **손자 띄우기**(depth limit 우회, 공식 경로):
+5. **손자 띄우기**(depth limit 우회, 공식 경로) — **2026-12-02 실측 확인**:
    ```bash
    G=$($T new "손자" --parent $OPENCODE_SESSION_ID --model "$($T model swarm)")
    $T send $G "할 일"; $T wait $G; $T read $G        # 그리고 종료 시 내게 background-result 도 자동 도착
    ```
+   실측: 워커가 손자를 만들고(`parent=워커` 확인) 결과를 받아 요약해 부모에 보고하는 전 과정 성공.
+   손자의 `background-result` 는 **워커에게** 도착한다(중간 집계가 프로토콜 차원에서 공짜).
+   **부모를 `kill` 하면 손자도 함께 삭제**된다(재삭제 시 404 — 정상). 2-hop 이상은 이 경로로 무제한 가능하지만,
+   지금 `swarm.sh` 는 depth-1 전용이라 계층 구조를 만들려면 손으로 짜야 한다 → 이슈 #1.
 6. 너는 사용자에게 직접 질문할 수 없다(`question` deny, `agent.get` 으로 권한 확인). 모호하면
    **각각 처리하고 최종 보고에 적어라.** 너의 최종 텍스트가 곧 부모에게 가는 보고다.
 
@@ -173,8 +177,25 @@ $T inbox ses_xxx                        # 미전달 항목
 $T jobs [ses_xxx]                       # 백그라운드 잡(shell/subagent/…) — ses_id 주면 자식까지
 $T model [swarm|test|variant|free|worker|all]   # model.config 값 (N 번째: `model swarm 2`)
 $T stop ses_xxx                         # 실행 중단 → {"interrupted":true}, 자식이면 부모에 cancelled 통보. 대기 steer 는 inbox 에 남음
-$T kill ses_xxx                         # 세션 삭제(자식까지)
+$T kill ses_xxx                         # 세션 삭제(자식까지) — 손자는 이미 지워져 404 가 날 수 있다(무시)
 ```
+
+**타임라인 확인** (오케스트레이터가 "언제 끝났나" 를 검증할 때 — `info` 의 `time` 은 비어 있으므로 메시지로 본다):
+
+```bash
+# 워커의 시작·종료 시각: user 메시지 created → 마지막 idle 이벤트 created
+~/.local/bin/opencode api session.message.list --param sessionID=ses_xxx --param limit=200 2>/dev/null \
+ | python3 -c '
+import sys,json,datetime as dt
+msgs=json.load(sys.stdin).get("data") or []
+f=lambda ms: dt.datetime.fromtimestamp(ms/1000).strftime("%H:%M:%S") if ms else "-"
+u=[m for m in msgs if m.get("type")=="user"]; i=[m for m in msgs if m.get("type")=="idle"]
+if u: print("start:", f(u[0]["time"]["created"]))
+if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
+```
+
+`team.sh read` 는 이 `session.message.list` 를 감싼 것이다. 응답 메시지 `type` 은 `assistant`/`user`/
+`idle`(완료 이벤트)/`system`/`synthetic` 이 섞여 오므로 **`type` 으로 필터**해야 한다.
 
 - `wait` 는 "이 서버 프로세스에서 실행 중인 에이전트가 멈출 때까지" 블록. 반드시 `timeout` 으로 감싼다.
 - 이벤트 스트림(`GET /api/event`)은 CLI 로는 스트리밍이 안 된다(버퍼링) → `wait` 를 써라.
@@ -235,6 +256,11 @@ $T kill ses_xxx                         # 세션 삭제(자식까지)
 10. **원시 `opencode api` 는** 백그라운드 서비스가 필요하고, 에러가 `HTTP 400 …` 텍스트로 오고,
     `timeout` 은 셸 함수를 못 돌린다. `team.sh` 가 이걸 전부 처리하니 되도록 `team.sh` 를 써라.
     `--model`·`--agent`·`--cwd` 도 생성 전에 검증한다(모르는 모델로 세션이 조용히 만들어지는 사고 방지).
+    **`opencode` 는 zsh PATH 에 없는 경우가 많다** (`~/.local/bin` 은 bash 로그인 셸에만 잡힘).
+    `team.sh` 는 `OC_BIN` 을 스스로 해소하므로, 직접 호출이 필요하면 먼저 `OC_BIN` 을 export 하거나
+    `"$HOME/.local/bin/opencode"` 절대경로를 써라. 실측(2026-12-02): `opencode api …` → `command not found`.
+    **오퍼레이션명**: 목록은 `session.message.list`(=`team.sh read`)이고 `message.list` 는 없다.
+    JSON 이 아닌 응답을 받으면 대개 오퍼레이션명 오타다 — `opencode api GET /openapi.json` 로 확인.
 11. **depth limit** 은 `subagent` 도구에만 걸린다(기본 1). API `parentID` 경로는 무관.
 12. Code Mode(`execute`)에는 세션 메시징 도구가 없다(`opencode.session.rename/move` 뿐). 통로는
     **shell 의 `opencode api`** 아니면 `automation.create` 의 prompt 액션.
