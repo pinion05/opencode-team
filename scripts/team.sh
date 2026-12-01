@@ -23,6 +23,7 @@ usage: team.sh <command> [args]
   jobs     [ses_id]                                                      백그라운드 잡 (ses_id 주면 자식까지)
   stop     <ses_id> [--force]                                            실행 중단 (자기 자신은 --force 필요)
   kill     <ses_id> [--force]                                            세션 삭제(자식까지) (자기 자신은 --force 필요)
+  model    [swarm|test|variant|free|worker|all] [N]                        model.config 의 모델 값 (N 번째: `model swarm 2`)
 EOF
   exit 1
 }
@@ -36,6 +37,21 @@ OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
   [ -x "$c" ] && OC_BIN="$c" && break
 done
 [ -n "$OC_BIN" ] || { echo "[team.sh] opencode 바이너리를 못 찾음 (PATH, ~/.opencode/bin)" >&2; exit 1; }
+
+# 모델 설정: 스킬 폴더의 model.config 가 유일한 지정 지점. 없으면 model.config.example (model 명령에서만 안내).
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cfg_load_silent() {   # model.config 만 (없으면 아무것도 안 함)
+  [ -f "$SKILL_DIR/model.config" ] || return 0
+  [ -z "${_CFG_SILENT:-}" ] || return 0; _CFG_SILENT=1
+  set +u; . "$SKILL_DIR/model.config"; set -u
+}
+cfg_load() {
+  [ -z "${_CFG_LOADED:-}" ] || return 0; _CFG_LOADED=1
+  if [ -f "$SKILL_DIR/model.config" ]; then set +u; . "$SKILL_DIR/model.config"; set -u
+  elif [ -f "$SKILL_DIR/model.config.example" ]; then set +u; . "$SKILL_DIR/model.config.example"; set -u
+    [ -n "${TEAM_QUIET:-}" ] || echo "[team.sh] model.config 가 없어 model.config.example 값을 씁니다 - cp model.config.example model.config 후 편집하세요" >&2
+  fi
+}
 
 # opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout. TEAM_TIMEOUT(기본 30s) 초과 시 중단.
 api() {
@@ -252,7 +268,8 @@ case "$cmd" in
     [ -z "$id" ] || [[ "$id" == ses_* ]] || err "--id 는 ses_ 로 시작해야 합니다: $id"
     validate_agent "${OPTS[--agent]:-general}"
     b=("title=${POS[0]}" "agent=${OPTS[--agent]:-general}")
-    [ -z "${OPTS[--model]:-}" ] || b+=("model=@json:$(model_json "${OPTS[--model]}")")
+    if [ -n "${OPTS[--model]:-}" ]; then b+=("model=@json:$(model_json "${OPTS[--model]}")")
+    else cfg_load_silent; [ -z "${WORKER_MODEL:-}" ] || b+=("model=@json:$(model_json "$WORKER_MODEL")"); fi
     [ -z "${OPTS[--parent]:-}" ] || b+=("parentID=${OPTS[--parent]}")
     [ -z "$id" ] || b+=("id=$id")
     if [ -n "${OPTS[--cwd]:-}" ]; then
@@ -432,6 +449,31 @@ for j in json.load(sys.stdin).get("data", []):
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
     api session.remove --param "sessionID=${POS[0]}" >/dev/null && echo "deleted ${POS[0]}"
+    ;;
+
+  model)
+    parse_flags "" "$@"
+    cfg_load
+    key="${POS[0]:-all}"; idx="${POS[1]:-}"
+    case "$key" in
+      swarm) v="${SWARM_MODELS:-}";;
+      test|selftest) v="${SELFTEST_MODEL:-}";;
+      variant) v="${VARIANT_MODEL:-}";;
+      free) v="${FREE_MODELS:-}";;
+      worker|default) v="${WORKER_MODEL:-}";;
+      all)
+        echo "config  : $([ -f "$SKILL_DIR/model.config" ] && echo "$SKILL_DIR/model.config" || echo "(model.config 없음 - example 값)")"
+        echo "swarm   : ${SWARM_MODELS:-}"; echo "test    : ${SELFTEST_MODEL:-}"; echo "variant : ${VARIANT_MODEL:-}"
+        echo "free    : ${FREE_MODELS:-}"; echo "worker  : ${WORKER_MODEL:-}"; exit 0;;
+      *) err "usage: team.sh model [swarm|test|variant|free|worker|all] [N]";;
+    esac
+    if [ -n "$idx" ]; then
+      [[ "$idx" =~ ^[1-9][0-9]*$ ]] || err "N 은 1 이상의 정수: $idx"
+      set -- $v; [ $# -ge "$idx" ] || err "$key 모델이 $idx 개 미만입니다 ($# 개)"
+      printf '%s\n' "${!idx}"
+    else
+      printf '%s\n' "$v"
+    fi
     ;;
 
   *) usage;;

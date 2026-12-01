@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.2.1
+version: 1.3.0
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -25,7 +25,7 @@ OpenCode 에서 **세션끼리**(루트 세션 ↔ 루트 세션, 부모 ↔ 자
 
 ```bash
 T=~/.agents/skills/opencode-team/scripts/team.sh
-$T new "워커 제목" --model zai-coding-plan/glm-5.3-flash          # 세션 생성 → ses_... 출력
+$T new "워커 제목" --model "$($T model worker)"            # 세션 생성 → ses_... (모델은 model.config)
 $T send ses_xxx "할 일"                                           # 메시지 전송 (즉시 반환)
 $T say   ses_xxx "질문"                                           # 전송 + 완료 대기 + 응답 출력 (동기)
 $T new "자식" --parent $OPENCODE_SESSION_ID                       # 내 자식(서브에이전트) → 끝나면 내게 자동 보고
@@ -84,13 +84,13 @@ $(dirname $T)/swarm.sh spawn chunks.txt --background "한 줄"   # N개 발사, 
 
 ```bash
 T=~/.agents/skills/opencode-team/scripts/team.sh
-W=$($T new "코드 리뷰 워커" --agent general --model zai-coding-plan/glm-5.3-flash --cwd ~/proj)
+W=$($T new "코드 리뷰 워커" --agent general --model "$($T model swarm 1)" --cwd ~/proj)
 W=$($T new "내 자식" --parent $OPENCODE_SESSION_ID --id ses_team_reviewer)   # 자식 + 미리 정한 id
 ```
 
 - 내부는 `opencode api session.create`(필드: `parentID` `title` `agent` `model{providerID,id,variant}` `id` `location{directory}` `permissions` `metadata`).
 - `id` 를 주면 **멱등**: 이미 있으면 그 세션을 그대로 반환(제목·모델은 안 바뀜). 워커 스크립트를 재실행해도 중복 세션이 안 생긴다.
-- 모델 id(`zai-coding-plan/glm-5.3-flash` 등)는 이 문서를 실측한 환경 기준이다. `opencode models` 로 자기 환경을 확인.
+- 모델 id 는 **스킬 폴더의 `model.config` 하나**에서 설정한다(`model.config.example` 을 복사). `$T model` 로 현재 값 확인, `opencode models` 로 존재 확인.
 - `parentID` 를 주면 부모 위치를 상속하고 끝날 때마다 부모에게 보고한다. (=`subagent` 도구와 동일 내부 동작, 실측)
 - 루트로 만들면(`parentID` 없음) 아무도 자동으로 결과를 안 받는다 → `say`/`wait`+`read`.
 - CLI: `opencode run -s ses_없는id --title "제목" --format json "메시지"` 도 그 id 로 **생성**한다.
@@ -154,7 +154,7 @@ opencode api session.prompt --param sessionID=ses_형제 -d '{"text":"…"}'
    고르거나, 오케스트레이터가 역할별 고정 id(`--id ses_team_reviewer`)로 만들어 id 를 프롬프트에 직접 넘겨라.
 5. **손자 띄우기**(depth limit 우회, 공식 경로):
    ```bash
-   G=$($T new "손자" --parent $OPENCODE_SESSION_ID --model zai-coding-plan/glm-5.3-flash)
+   G=$($T new "손자" --parent $OPENCODE_SESSION_ID --model "$($T model swarm)")
    $T send $G "할 일"; $T wait $G; $T read $G        # 그리고 종료 시 내게 background-result 도 자동 도착
    ```
 6. 너는 사용자에게 직접 질문할 수 없다(`question` deny, `agent.get` 으로 권한 확인). 모호하면
@@ -171,6 +171,7 @@ $T info ses_xxx                         # id·parent·제목·agent·model·실�
 $T ls            # 내 자식들   |  $T ls --parent ses_x   |  $T ls --roots --search 키워드
 $T inbox ses_xxx                        # 미전달 항목
 $T jobs [ses_xxx]                       # 백그라운드 잡(shell/subagent/…) — ses_id 주면 자식까지
+$T model [swarm|test|variant|free|worker|all]   # model.config 값 (N 번째: `model swarm 2`)
 $T stop ses_xxx                         # 실행 중단 → {"interrupted":true}, 자식이면 부모에 cancelled 통보. 대기 steer 는 inbox 에 남음
 $T kill ses_xxx                         # 세션 삭제(자식까지)
 ```
@@ -184,9 +185,8 @@ $T kill ses_xxx                         # 세션 삭제(자식까지)
 
 **A. 병렬 스웜 (저가 모델 fan-out)** — 순차 의존이 없는 독립 청크 5~20개에만 쓴다(코드베이스=모듈별 구역,
 진단=프로세스/설정/로그/컨테이너/의존성/최근 변경 같은 파티션).
-- **모델**: `scripts/swarm.sh models` 로 확인. 프리셋 `vibe-proxy/deepseek-v4-1-flash-1017`(에이전트 성능) ·
-  `vibe-proxy/zai-glm-5-3-flash`(빠름). **2종 이상 섞는다** — 행동 성격이 달라 상호 보완된다. 이름에 flash 가
-  들어도 유료 provider(mistral·nanogpt·opengateway…)가 섞이니 이름만으로 자동으로 고르지 마라.
+- **모델**: `model.config` 의 `SWARM_MODELS` - **2종 이상 섞는다**(행동 성격이 달라 상호 보완). `scripts/swarm.sh models` 로 확인.
+  이름에 flash 가 들어도 유료 provider(mistral·nanogpt·opengateway…)가 섞이니 이름만으로 자동으로 고르지 마라.
 - **발사**: `subagent` 호출 n개를 **한 블록에**(블록을 나누면 오케스트레이터 턴이 낭비된다 — 워커 실행 자체는
   블록을 나눠도 병렬, 실측) 또는 `scripts/swarm.sh spawn chunks.txt --background "한 줄"`(한 줄=`제목 :: 담당`,
   모델 라운드로빈, 결정적 id `ses_swarm_<tag>_n` → 같은 tag 재실행은 멱등). 코드베이스 탐색은 `explore`(thoroughness 를 프롬프트에: quick/medium/very thorough).
@@ -241,7 +241,7 @@ $T kill ses_xxx                         # 세션 삭제(자식까지)
 
 ## 10. 버전 · 업데이트
 
-- 소스: https://github.com/pinion05/opencode-team (`SKILL.md`, `scripts/`, `references/`)
+- 소스: https://github.com/pinion05/opencode-team (`SKILL.md`, `scripts/`, `references/`, `model.config.example`)
 - **최신 유지**: 작업 전 `git -C ~/.agents/skills/opencode-team pull` 로 원격과 비교. 버전은 frontmatter `version` ↔ git 태그.
 - **수정·배포**: ① `version` 올림(버그 수정=패치, 워크플로 추가=마이너, 구조 변경=메이저) ② `CHANGELOG.md` ③ 커밋+태그+푸시
 - 이 스킬은 스스로 성장합니다. 사용 중 불편·잘못된 정보·최적화 포인트가 있으면 **그 자리에서 gh 이슈로 올린다** (직접 수정·푸시 금지):

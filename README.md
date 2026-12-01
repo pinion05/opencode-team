@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/github/v/tag/pinion05/opencode-team?style=flat-square" alt="version"></a>
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
-  <img src="https://img.shields.io/badge/selftest-95%20checks-2ea44f?style=flat-square" alt="selftest">
+  <img src="https://img.shields.io/badge/selftest-102%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
   <br/>
   <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
@@ -62,7 +62,7 @@
 ```bash
 T=~/.agents/skills/opencode-team/scripts/team.sh
 
-W=$($T new "코드 리뷰 워커" --model provider/model)   # 세션 생성 → ses_…
+W=$($T new "코드 리뷰 워커" --model "$($T model swarm 1)")   # 세션 생성 → ses_… (모델은 model.config)
 $T send "$W" "할 일"                                 # 전송 (즉시 반환)
 $T say   "$W" "지금 진행률?"                          # 전송 + 완료 대기 + 응답 (동기)
 ```
@@ -95,7 +95,7 @@ $S status <tag>                            # 워커별 running / idle / failed
 
 **블라인드 테스트.** 스킬 §6만 읽은 서브에이전트가, 지시 없이, 형제를 찾아 메시지를 보냈고 수신자의 보고가 부모에게 돌아왔다. 왕복이 성립한다.
 
-**95개 회귀 검사.** 모델 호출 없이 수 초에 돌아가는 41개가 기본이고, `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
+**102개 회귀 검사.** 모델 호출 없이 수 초에 돌아가는 48개가 기본이고, `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
 
 **자주 틀리는 것들 - 미리 알려준다:**
 
@@ -106,7 +106,7 @@ $S status <tag>                            # 워커별 running / idle / failed
 | `opencode models \| grep flash` | 유료 provider 14개 혼입 |
 | 전송 후 바로 읽기 | 전송은 즉시 반환. 기다리는 건 `wait` 또는 background-result |
 | API 로 만든 자식 | 부모의 모델·권한을 **상속하지 않는다** - 지정 필수 |
-| 무료 라우터(`opencode/big-pickle`) | `provider.free-limit` - 새 세션의 캐시 안 된 호출이 쌓이면 소진. `say` 는 재시도, selftest 는 exit 2 로 구분 |
+| 무료 라우터 | `provider.free-limit` - 새 세션의 캐시 안 된 호출이 쌓이면 소진. `say` 는 재시도, selftest 는 exit 2 로 구분 |
 
 ## 04 · All in skill
 
@@ -118,7 +118,7 @@ $S status <tag>                            # 워커별 running / idle / failed
 |---|---|
 | **추가 설치 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버·데몬·API 키도 없다. |
 | **상시 주입 0** | 도구 카탈로그에 도구를 하나도 추가하지 않는다 - MCP 서버는 도구 스키마 전체가 매 턴 주입되지만, 이 스킬은 본문이 **호출될 때만** 로드된다. 평소 상시 비용은 스킬 목록의 설명 560 자. |
-| **폴더 하나 제거 = 완벽 제거** | 14개 파일 전부가 `~/.agents/skills/opencode-team` 안. 설정·캐시·상태 파일을 바깥에 쓰지 않는다. `rm -rf` 하면 끝. |
+| **폴더 하나 제거 = 완벽 제거** | 스킬 파일 전부가 `~/.agents/skills/opencode-team` 안. 설정·캐시·상태 파일을 바깥에 쓰지 않는다. `rm -rf` 하면 끝. |
 
 스킬 하나 = 저장소 하나. 로컬 폴더가 곧 git clone 이라 업데이트는 `git pull` 한 줄.
 
@@ -129,6 +129,8 @@ $S status <tag>                            # 워커별 running / idle / failed
 ```bash
 git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-team
 ```
+
+**모델 설정은 `model.config` 하나** - `cp model.config.example model.config` 후 편집. `SWARM_MODELS`(스웜 프리셋, 라운드로빈) · `SELFTEST_MODEL` · `VARIANT_MODEL` · `FREE_MODELS` · `WORKER_MODEL`(`new` 의 기본값). `team.sh model all` 로 확인. 스크립트와 문서 어디에도 모델 id 가 박혀 있지 않다.
 
 `SKILL.md` 의 `description` 이 로드 트리거다. "다른 세션에 메시지 보내줘", "워커 띄워서 위임", "스웜으로 뿌려서 조사해줘"에 발동한다. 서브에이전트에게는 `SKILL.md` §6 만 읽게 해도 충분하다.
 
@@ -151,8 +153,9 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / ls / whoami / siblings / jobs / stop / kill` |
 | [`scripts/swarm.sh`](scripts/swarm.sh) | `models / spawn / status` |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) | 회귀 - 기본 41검사(모델 호출 0, 수 초) · `--full` 95검사(기본 `opencode/big-pickle` 무료 라우터) / 유닛 7 |
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) | 회귀 - 기본 48검사(모델 호출 0, 수 초) · `--full` 102검사(기본 모델은 `model.config`) / 유닛 7 |
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
+| [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점) |
 
 ## 06 · 운영
 
@@ -161,8 +164,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 **검증** - OpenCode 를 올린 뒤 동작이 이상하면:
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 41개, 수 초
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(95개), 기본 opencode/big-pickle 무료 라우터
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 48개, 수 초
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(102개), 기본 모델은 model.config 의 SELFTEST_MODEL
 SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
 ```
 

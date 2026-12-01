@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — 2026-12-01
+
+- **`model.config` - 유일한 모델 지정 지점.** 스킬 폴더 안에 두는 bash 형식 설정: `SWARM_MODELS`(스웜 프리셋, 라운드로빈) ·
+  `SELFTEST_MODEL` · `VARIANT_MODEL` · `FREE_MODELS` · `WORKER_MODEL`(`new` 이 `--model` 을 생략했을 때 쓸 기본 모델).
+  `model.config.example` 를 복사해 쓰고, `model.config` 는 `.gitignore`. 스크립트와 SKILL.md·README 어디에도 provider/model id 가 남지 않는다.
+- `team.sh model [swarm|test|variant|free|worker|all] [N]`: 설정 조회. `swarm.sh`/`selftest.sh` 는 이걸 통해서만 모델을 안다.
+  `model.config` 가 없으면 `model` 명령에서만 example 값을 쓰며 한 번 안내한다.
+- selftest: 스웜 워커 보고 검사가 템플릿(불릿 요약)과 충돌해 흔들리던 것 수정("요약 마지막 줄에 토큰"), `model.config` 검사 8개 추가.
+
 ## 1.2.1 — 2026-12-01
 
 - **자기 개선 원칙 변경**: "그 자리에서 수정하고 푸시" → **"그 자리에서 gh 이슈"** (`gh issue create -R pinion05/opencode-team --title "[스킬] …"`,

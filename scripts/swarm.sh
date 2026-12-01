@@ -39,21 +39,19 @@ parse() {  # parse <파일필수여부> "$@"
     esac
   done
 }
-# 기본 프리셋(스킬 지정). 이름에 flash 가 들었다고 자동 고르지 않는다 — 유료 provider 가 섞인다(실측 14개).
-PRESETS="vibe-proxy/deepseek-v4-1-flash-1017,vibe-proxy/zai-glm-5-3-flash"
+# 모델 id 는 스킬 폴더의 model.config 하나에서 지정한다 — 이 스크립트엔 id 가 없다. 조회는 team.sh model 로.
 all_models() { "${OC_BIN:-opencode}" models 2>/dev/null | grep -v '^$' || true; }
-preset_models() {  # 프리셋 중 실제 존재하는 것만
-  local all; all="$(all_models)"; local out=()
-  for m in ${PRESETS//,/ }; do grep -qxF -- "$m" <<<"$all" && out+=("$m"); done
-  printf '%s\n' "${out[@]:-}"
+preset_models() {  # model.config 의 SWARM_MODELS 중 실제 존재하는 것만
+  local all m; all="$(all_models)"
+  for m in $("$T" model swarm 2>/dev/null); do grep -qxF -- "$m" <<<"$all" && printf '%s\n' "$m"; done
 }
 
 case "$CMD" in
   models)
     all="$(all_models)"; [ -n "$all" ] || err "opencode models 실패"
     echo "프리셋(기본):"; preset_models | sed 's/^/  /'
-    echo "무료 라우터(cost 0):"
-    grep -xF -- "opencode/big-pickle" <<<"$all" | sed 's/^/  /' || true
+    echo "무료(model.config FREE_MODELS):"
+    for m in $("$T" model free 2>/dev/null); do grep -qxF -- "$m" <<<"$all" && echo "  $m"; done
     echo "이름에 deepseek|flash 가 든 후보(유료 provider 포함 — --models 로 확인 후 지정):"
     grep -E -i 'deepseek|flash' <<<"$all" | sed 's/^/  /' ;;
   spawn)
@@ -63,7 +61,7 @@ case "$CMD" in
     [ -n "$TAG" ] || TAG="s$(date +%m%d_%H%M%S)"
     [[ "$TAG" =~ ^[A-Za-z0-9_]+$ ]] || err "--tag 는 영문·숫자·_ 만: $TAG"
     [ ${#MODELS[@]} -gt 0 ] || while IFS= read -r m; do [ -n "$m" ] && MODELS+=("$m"); done <<<"$(preset_models)"
-    [ ${#MODELS[@]} -gt 0 ] || err "프리셋 모델(${PRESETS}) 이 없다 — swarm.sh models 로 확인 후 --models 지정"
+    [ ${#MODELS[@]} -gt 0 ] || err "model.config 의 SWARM_MODELS 이 비어 있거나 존재하지 않는다 - team.sh model all 로 확인 후 --models 지정"
     # 청크: 비어 있지 않고 # 으로 시작하지 않는 줄
     CHUNKS=(); while IFS= read -r line; do
       [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]] && continue

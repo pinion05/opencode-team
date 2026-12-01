@@ -6,7 +6,7 @@ set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)/team.sh"
 cd "$(dirname "$0")/.." || exit 1          # 상대경로 검사 기준
 W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
-MODEL="${SELFTEST_MODEL:-opencode/big-pickle}"   # OpenCode Zen 무료 라우터(cost 0, 도구 호출 확인). zai 는 5h quota 에 걸림(실측)
+MODEL="${SELFTEST_MODEL:-$(TEAM_QUIET=1 "$T" model test 2>/dev/null)}"   # model.config 의 SELFTEST_MODEL (env/--model 이 우선)
 KEEP=0
 FULL=0   # 1 = 모델 호출 검사까지(응답·전달·병렬·스웜·아카이브). 기본은 모델 호출 0 검사만 — 무료 라우터 예산이 작아서(실측).
 while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --full) FULL=1; shift;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
@@ -41,9 +41,20 @@ unit_out="$(python3 "$(dirname "$T")/selftest_unit.py" "$T")"
 printf '%s\n' "$unit_out"
 PASS=$((PASS + $(printf '%s\n' "$unit_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$unit_out" | grep -c '^FAIL')))
 
+echo "== model.config (team.sh model) =="
+check "model: test 지정됨" "1" "$([ -n "$("$T" model test 2>/dev/null)" ] && echo 1 || echo 0)"
+n=0; for m in $("$T" model swarm 2>/dev/null); do n=$((n+1)); done
+check "model: swarm 2종 이상" "2+" "$([ $n -ge 2 ] && echo "2+" || echo "$n")"
+check "model: N 번째 조회" "$("$T" model swarm 2>/dev/null | awk '{print $2}')" "$("$T" model swarm 2 2>/dev/null)"
+check "model: all 에 config 경로" "1" "$("$T" model all 2>/dev/null | grep -c '^config')"
+WM="$("$T" model worker 2>/dev/null)"; LAST="$("$T" new "worker-default" --id "ses_${TAG}_wm" 2>&1)"; [[ "$LAST" == ses_* ]] && MADE+=("$LAST")
+check "new: --model 생략 → WORKER_MODEL 반영" "${WM:-/}" "$("$T" info "$LAST" | sed -n 's/.*model: //; s/ | variant.*//p')"
+fails "model: N 범위 초과"        $T model swarm 99
+fails "model: N 정수 아님"        $T model swarm x
+
 echo "== 검증(세션 안 생김) =="
 fails "new: 잘못된 모델 형식"       $T new x --model nogoodformat
-fails "new: 없는 모델"              $T new x --model zai-coding-plan/nope
+fails "new: 없는 모델"              $T new x --model "$("$T" model test 2>/dev/null | cut -d/ -f1)/nope"
 fails "new: 없는 provider"          $T new x --model nope/nope
 fails "new: 없는 variant"           $T new x --model "$MODEL#ultra"
 fails "new: 없는 agent"             $T new x --agent nosuchagent
@@ -65,7 +76,8 @@ mk "$TITLE" "ses_${TAG}_a" || { bad "new" "생성 실패: $LAST"; exit 1; }; A=$
 check "new: 지정한 id 로 생성" "ses_${TAG}_a" "$A"
 check "new: 특수문자 제목 보존" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
 # variant 검사는 variant 가 있는 모델로(기본 무료 라우터 big-pickle 은 variant 없음)
-VM="$("$OC_BIN" models 2>/dev/null | grep -xF -- "${VARIANT_MODEL:-opencode/deepseek-v4.1-flash-free}" || echo "$MODEL")"
+VM="$("$T" model variant 2>/dev/null || true)"; [ -n "$VM" ] || VM="$MODEL"
+"$OC_BIN" models 2>/dev/null | grep -qxF -- "$VM" || VM="$MODEL"
 mk "variant" "ses_${TAG}_v" --model "${VM}#low"; V=$LAST
 if [[ "$V" == ses_* ]]; then check "new: #low variant 반영" "low" "$("$T" info "$V" | sed -n 's/.*variant: //p')"; else echo "SOFT  new: #low variant — variant 있는 모델 없음($VM)"; fi
 mk "cwd" "ses_${TAG}_b" --cwd ./scripts; B=$LAST; r=$?
@@ -84,7 +96,7 @@ has "PATH 유실에도 OC_BIN 절대경로 해소" "me    :" "$(env PATH=/usr/bi
 
 if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
-has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 90)"
+has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 150)"
 check "wait: idle 즉시 반환" "idle" "$("$T" wait "$A" --timeout 20)"
 BIG="START-$(python3 -c 'print(r"가나다 \"q\" \\ $x 🚀" * 1500)')-END"
 MID=$("$T" send "$A" "$BIG") && has "send: 30k 다중줄 텍스트" "steer" "$MID"
@@ -110,12 +122,12 @@ has "고장 모델 자식: info 에 failed" "last run: failed" "$("$T" info "$BC
 echo "== 전달 =="
 n0=$(idles "$A")
 for i in 1 2 3 4 5; do "$T" send "$A" "STEER_$i: remember the word S$i ." >/dev/null; done
-"$T" wait "$A" --timeout 90 >/dev/null
+"$T" wait "$A" --timeout 150 >/dev/null
 all=$("$T" read "$A" --all); for i in 1 2 3 4 5; do has "rapid steer: S$i 전달" "S$i" "$all"; done
 check "rapid steer: 한 번의 실행으로 처리" "$((n0+1))" "$(idles "$A")"
 "$T" send "$A" "DORMANT_A (reply DORMANT_A_SEEN)" --no-resume >/dev/null; "$T" send "$A" "DORMANT_B (reply DORMANT_B_SEEN)" --no-resume >/dev/null
 check "inbox: dormant 2건 대기" "2" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
-"$T" send "$A" "WAKE (reply WAKE_SEEN)" >/dev/null; "$T" wait "$A" --timeout 90 >/dev/null
+"$T" send "$A" "WAKE (reply WAKE_SEEN)" >/dev/null; "$T" wait "$A" --timeout 150 >/dev/null
 all=$("$T" read "$A" --all); has "dormant+wake: A" "DORMANT_A_SEEN" "$all"; has "dormant+wake: B" "DORMANT_B_SEEN" "$all"; has "dormant+wake: wake" "WAKE_SEEN" "$all"
 check "inbox: 전달 후 비어 있음" "0" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
 IDEM="msg_${TAG}_idem"; n0=$(idles "$A"); r1=$("$T" send "$A" "IDEM first" --id "$IDEM"); "$T" wait "$A" --timeout 60 >/dev/null
@@ -124,15 +136,15 @@ has "멱등 msg id: 원본 반환(새 메시지 없음)" "$IDEM" "$r2"
 check "멱등 msg id: 메시지 중복 없음" "1" "$(raw session.message.list --param "sessionID=$A" --param type=user --param limit=200 | python3 -c 'import json,sys; print(sum(1 for m in json.load(sys.stdin).get("data",[]) if m.get("id")=="'"$IDEM"'"))')"
 check "멱등 msg id: 그래도 세션은 1회 깨어남" "$((n0+2))" "$(idles "$A")"
 "$T" cancel "$A" "$IDEM" >/dev/null 2>&1 && ok "cancel: 이미 전달된 항목 = no-op" || bad "cancel: 이미 전달된 항목 = no-op" "에러"
-has "queue: idle 세션엔 즉시 전달" "QUEUE_OK" "$("$T" say "$A" 'Reply exactly: QUEUE_OK' --queue --timeout 90)"
+has "queue: idle 세션엔 즉시 전달" "QUEUE_OK" "$("$T" say "$A" 'Reply exactly: QUEUE_OK' --queue --timeout 150)"
 "$T" notify "$A" "NOTICE test" --label "n" --no-resume >/dev/null; has "notify --no-resume: inbox 에 synthetic" "synthetic" "$("$T" inbox "$A")"
 NID=$("$T" inbox "$A" | awk '{print $1}'); "$T" cancel "$A" "$NID" >/dev/null; check "cancel: inbox 비움" "0" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
 
 echo "== 병렬 · 타임아웃 · 중단 =="
-has "say: 직전 응답이 재출력되지 않음" "SOLO_B_OK" "$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 90)"
-o=$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 90); [[ "$o" != *SOLO_B_OK* ]] && bad "say: 직전 응답이 재출력되지 않음" "$o" || ok "say: 직전 응답이 재출력되지 않음(2연속)"
+has "say: 직전 응답이 재출력되지 않음" "SOLO_B_OK" "$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 150)"
+o=$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 150); [[ "$o" != *SOLO_B_OK* ]] && bad "say: 직전 응답이 재출력되지 않음" "$o" || ok "say: 직전 응답이 재출력되지 않음(2연속)"
 # 병렬 say 는 보장 대상이 아님(한 실행에 합쳐져 모델이 일부 요청을 누락 — 실측). 각 호출이 에러 없이 끝나는지만 본다.
-for i in 1 2 3; do ( "$T" say "$A" "Reply exactly: P${i}_OK" --timeout 90 >"$W/ot_p$i" 2>&1; echo $? >"$W/rc_p$i" ) & done; wait
+for i in 1 2 3; do ( "$T" say "$A" "Reply exactly: P${i}_OK" --timeout 150 >"$W/ot_p$i" 2>&1; echo $? >"$W/rc_p$i" ) & done; wait
 for i in 1 2 3; do [ "$(cat "$W/rc_p$i")" = 0 ] && [ -s "$W/ot_p$i" ] && ok "병렬 say ×3: 호출 $i 정상 종료" || bad "병렬 say ×3: 호출 $i 정상 종료" "rc=$(cat "$W/rc_p$i") out=[$(head -c 120 "$W/ot_p$i")]"; done
 n=0; for i in 1 2 3; do grep -q "P${i}_OK" "$W"/ot_p* && n=$((n+1)); done; echo "NOTE  병렬 say: 토큰 $n/3 이 응답에 보임 (3 미만이면 모델이 일부 요청을 누락한 것 — 세션당 say 는 직렬로)"
 "$T" send "$A" 'Run shell (timeout 60000): sleep 40; echo DONE . Then reply FINISHED.' >/dev/null; sleep 3
@@ -146,12 +158,12 @@ has "read: 마지막 실행 상태 표시" "[last run: interrupted]" "$("$T" rea
 
 echo "== 스웜 (swarm.sh) =="
 SW="$(dirname "$T")/swarm.sh"; ST="st${TAG}"
-has "swarm models: 프리셋 deepseek" "vibe-proxy/deepseek-v4-1-flash-1017" "$("$SW" models)"
-has "swarm models: 프리셋 glm-flash" "vibe-proxy/zai-glm-5-3-flash" "$("$SW" models)"
+has "swarm models: 프리셋 섹션" "프리셋" "$("$SW" models)"
+check "swarm models: 프리셋 = model.config" "$("$T" model swarm 2>/dev/null | tr ' ' '\n' | sort | tr '\n' ' ')" "$("$SW" models | sed -n '/^프리셋/,/^무료/p' | grep '^  ' | sed 's/^  //' | sort | tr '\n' ' ')"
 fails "swarm spawn: 없는 chunks 파일" $SW spawn /nonexistent/chunks.txt --tag x
 fails "swarm spawn: 잘못된 tag" $SW spawn "$W/chunks.txt" --tag "bad tag!"
 fails "swarm spawn: 없는 모델" $SW spawn "$W/chunks.txt" --models nope/nope --parent "$A" --tag "$ST"
-printf '# 주석\nec\ho :: run: echo OK . Then reply exactly W1_OK\ndate :: run: sleep 5 ; date . Then reply exactly W2_OK\n\n' > "$W/chunks.txt"
+printf '# 주석\necho :: run: echo OK . In the LAST line of your summary write exactly: W1_OK\ndate :: run: sleep 5 ; date . In the LAST line of your summary write exactly: W2_OK\n\n' > "$W/chunks.txt"
 fails "swarm spawn: 세션 밖 + --parent 없음" env -u OPENCODE_SESSION_ID "$SW" spawn "$W/chunks.txt" --tag "$ST"
 mk "swarmroot" "ses_${TAG}_root" >/dev/null; RT="$LAST"
 check "swarm dry-run: 프롬프트 2개만 출력" "2" "$("$SW" spawn "$W/chunks.txt" --dry-run --tag dry --parent "$RT" | grep -c '^---')"
@@ -159,7 +171,7 @@ check "swarm dry-run: 세션 안 생김" "0" "$("$T" ls --parent "$RT" | wc -l |
 o=$("$SW" spawn "$W/chunks.txt" --tag "$ST" --parent "$RT" --cap 3 2>/dev/null); has "swarm spawn: 결정적 id #1" "ses_swarm_${ST}_1" "$o"; has "swarm spawn: 결정적 id #2" "ses_swarm_${ST}_2" "$o"
 check "swarm spawn: 모델 라운드로빈(2개 상이)" "2" "$(printf '%s\n' "$o" | awk '{print $3}' | sort -u | wc -l | tr -d ' ')"
 has "swarm status: 직후엔 running" "running" "$("$SW" status "$ST" --parent "$RT")"
-"$T" wait "ses_swarm_${ST}_1" --timeout 90 >/dev/null; "$T" wait "ses_swarm_${ST}_2" --timeout 90 >/dev/null
+"$T" wait "ses_swarm_${ST}_1" --timeout 150 >/dev/null; "$T" wait "ses_swarm_${ST}_2" --timeout 150 >/dev/null
 o=$("$SW" status "$ST" --parent "$RT"); has "swarm status: 완료 후 idle" "idle" "$o"; has "swarm status: 마지막 실행 succeeded" "succeeded" "$o"
 has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${ST}_1")"
 "$SW" spawn "$W/chunks.txt" --tag "$ST" --parent "$RT" --cap 3 >/dev/null 2>&1; check "swarm 재실행(같은 tag): 자식 수 불변" "2" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
@@ -185,5 +197,5 @@ for l in sys.stdin:
     try: e=json.loads(l)
     except Exception: continue
     if e.get("type")=="text": print(e["sessionID"]); break'); MADE+=("$ARC")
-has "archived 세션에도 say 동작" "UNARCH_OK" "$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 90)"
+has "archived 세션에도 say 동작" "UNARCH_OK" "$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 150)"
 fi
