@@ -37,6 +37,9 @@ OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
   [ -x "$c" ] && OC_BIN="$c" && break
 done
 [ -n "$OC_BIN" ] || { echo "[team.sh] opencode 바이너리를 못 찾음 (PATH, ~/.opencode/bin)" >&2; exit 1; }
+# 응답 파싱은 전부 python3 다. 없으면 조용히 빈 값이 되어 say 재전송 같은 2차 사고가 난다(이슈 #7) — 시작에서 명확히 끊는다.
+PY="${TEAM_PYTHON:-python3}"
+command -v "$PY" >/dev/null 2>&1 || { echo "[team.sh] python3 가 필요합니다(응답 파싱) — 설치하거나 TEAM_PYTHON 으로 경로를 지정하세요: $PY" >&2; exit 1; }
 
 # 모델 설정: 스킬 폴더의 model.config 가 유일한 지정 지점. 없으면 model.config.example (model 명령에서만 안내).
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -71,7 +74,7 @@ api() {
 
 # 파이프 리더: pyin '<python 본문>' [args...] — stdin JSON 으로 본문 실행. 빈 입력이면 조용히 1.
 pyin() {
-  python3 -c 'import io, sys
+  "$PY" -c 'import io, sys
 body, args = sys.argv[1], sys.argv[2:]
 raw = sys.stdin.read()
 if not raw.strip():
@@ -83,7 +86,7 @@ exec(body)' "$1" "${@:2}"
 
 # 객체 조립: "key=value" 인자들을 JSON 객체로 (값이 @json: 로 시작하면 원본 JSON)
 jobj() {
-  python3 - "$@" <<'PY'
+  "$PY" - "$@" <<'PY'
 import json, sys
 out = {}
 for a in sys.argv[1:]:
@@ -150,6 +153,8 @@ validate_agent() {
   out="$(api agent.list | pyin '
 import json, sys
 ids = [a["id"] for a in json.load(sys.stdin).get("data", [])]
+if not ids:
+    sys.exit("agent.list 가 비어 있습니다(0개) — opencode.json 의 policies 에 skill.use allow 규칙이 있으면 에이전트 목록이 비는 사례가 보고됐다(이슈 #11). 그 규칙을 뺀 뒤 다시 시도")
 if sys.argv[1] not in ids:
     sys.exit("agent 없음: %s (가능: %s)" % (sys.argv[1], ", ".join(ids)))
 ' "$1" 2>&1)" || err "$out"
@@ -325,6 +330,7 @@ case "$cmd" in
     [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: say <ses_id> \"<텍스트>\" [--timeout N] [--queue]"
     guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
+    [[ "$to" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $to"
     t0=$(( $(date +%s%3N) - 500 ))
     # 앵커: 보내기 직전의 마지막 메시지 id. 이 뒤의 assistant 텍스트만 출력한다(직전 응답 재출력 방지).
     anchor="$(api session.message.list --param "sessionID=$sid" --param "order=desc" --param "limit=1" \
@@ -343,7 +349,7 @@ case "$cmd" in
     if [ $res -eq 0 ]; then printf '%s\n' "$out"
     elif [ $res -eq 3 ] && [ $rc -eq 0 ]; then err "응답 텍스트가 없습니다 (도구 호출만 하고 끝났거나 아직 실행 중). team.sh info $sid · team.sh read $sid --all"
     elif [ $res -eq 3 ]; then :
-    else err "$out"; fi
+    else err "${out:-응답을 읽지 못했습니다 — 세션 상태를 team.sh info $sid · team.sh read $sid --all 로 확인}"; fi
     [ $rc -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s)" >&2; exit 124; }
     ;;
 
@@ -352,6 +358,7 @@ case "$cmd" in
     [ ${#POS[@]} -ge 1 ] || err "usage: wait <ses_id> [--timeout N]"
     guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
+    [[ "$to" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $to"
     rc=0; wait_idle "$sid" "$to" || rc=$?
     api session.get --param "sessionID=$sid" | pyin '
 import json, sys

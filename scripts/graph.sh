@@ -157,6 +157,7 @@ reduce_prompt() {  # <지시> <cap> — 파라미터 RL[](라벨) RV[](값)
   local i; printf '%s\n' "여러 워커의 결과를 통합하는 집계자입니다. 과업: $1"
   for ((i = 0; i < ${#RV[@]}; i++)); do printf '%s\n%s\n' "--- 결과 $((i + 1))/${#RV[@]} (${RL[$i]}) ---" "${RV[$i]}"; done
   printf '%s\n' "--- 끝 ---" "출력은 ${2}줄 이내로. 아래 결과만 근거로 삼을 것(도구 호출이 필요 없다). 출처가 중요하면 (결과 번호)를 붙일 것."
+  case " ${RV[*]} " in *"(없음 — 워커 실패)"*) printf '%s\n' "'(없음 — 워커 실패)'로 표시된 결과는 존재하지 않는다 — 그 부분은 '누락'이라고만 적고 내용을 지어내지 마라.";; esac
 }
 
 # ── 실행 ──────────────────────────────────────────────────────────────────
@@ -178,9 +179,8 @@ if [ "$CMD" = run ]; then
   MODELS="${MODELS//$'\n'/ }"
   [ -n "$MODELS" ] || err "model.config 의 SWARM_MODELS 이 비어 있다 — team.sh model all 로 확인 또는 --models a,b"
 fi
-item_get() {  # item_get <노드> <k> — map/reduce 출력은 out/, 소스(split/lines/file)는 items/
-  if [ -f "$WORK/out/$1/$2.txt" ]; then cat "$WORK/out/$1/$2.txt"; else cat "$WORK/items/$1/$2"; fi
-}
+item_has() { [ -f "$WORK/out/$1/$2.txt" ] || [ -f "$WORK/items/$1/$2" ]; }   # map/reduce 출력은 out/, 소스(split/lines/file)는 items/
+item_get() { if [ -f "$WORK/out/$1/$2.txt" ]; then cat "$WORK/out/$1/$2.txt"; else cat "$WORK/items/$1/$2"; fi; }
 
 i=0
 for i in "${!N_ID[@]}"; do
@@ -205,7 +205,9 @@ for i in "${!N_ID[@]}"; do
       if [ "$CMD" = run ]; then
         BK=(); BP=()
         for ((k = 1; k <= total; k++)); do
-          item="$(item_get "$src" "$( [ "$rep" -gt 0 ] && echo 1 || echo "$k" )")"
+          ik="$( [ "$rep" -gt 0 ] && echo 1 || echo "$k" )"
+          if ! item_has "$src" "$ik"; then fail "$id #$k: 입력 $src #$ik 없음(상위 워커 실패) — 건너뜀"; continue; fi   # 빈 항목을 주면 지어낸다
+          item="$(item_get "$src" "$ik")"
           if [ "$(printf '%s' "$item" | wc -c)" -gt 60000 ]; then err "$id #$k: 항목이 너무 큼(>60KB) — split 을 더 잘게"; fi
           BK+=("$k"); BP+=("$(map_prompt "$prompt" "$k" "$total" "$item" "$cap")")
         done
@@ -218,7 +220,12 @@ for i in "${!N_ID[@]}"; do
       [ "$group" -gt 0 ] || group="$M"
       total=$(( (M + group - 1) / group )); COUNT[$id]=$total
       if [ "$CMD" = run ]; then
-        AL=(); AV=(); for s in "${ins[@]}"; do for ((k = 1; k <= ${COUNT[$s]}; k++)); do AL+=("$s #$k"); AV+=("$(item_get "$s" "$k" 2>/dev/null || echo "(입력 없음)")"); done; done
+        AL=(); AV=(); missing=0
+        for s in "${ins[@]}"; do for ((k = 1; k <= ${COUNT[$s]}; k++)); do
+          AL+=("$s #$k")
+          if item_has "$s" "$k"; then AV+=("$(item_get "$s" "$k")"); else AV+=("(없음 — 워커 실패)"); missing=$((missing + 1)); fi
+        done; done
+        if [ "$missing" -eq "$M" ]; then fail "$id: 입력 $M개 전부 실패 — 워커 $total개를 띄우지 않음(지어낸 결과 방지)"; COUNT[$id]=0; continue; fi
         BK=(); BP=()
         for ((g = 1; g <= total; g++)); do
           RL=(); RV=(); for ((k = (g - 1) * group + 1; k <= g * group && k <= M; k++)); do RL+=("${AL[$((k - 1))]}"); RV+=("${AV[$((k - 1))]}"); done
@@ -247,6 +254,7 @@ fi
 sk="$(sinks)"
 [ -n "$sk" ] || err "최종 노드가 없다(모든 노드가 다른 노드의 입력)"
 [ "$QUIET" = 0 ] && echo "== 그래프 $RUN 최종 출력 =="
+if [ ${#FAILED[@]} -gt 0 ]; then echo "⚠ 실패 ${#FAILED[@]}개로 불완전하다 — 아래 출력의 '(없음 — 워커 실패)'·'누락'은 실제 결과가 아니며, 빠진 입력은 결과 목록 아래에 있다."; fi
 for id in $sk; do
   { for ((k = 1; k <= ${COUNT[$id]}; k++)); do
       if [ "${COUNT[$id]}" -gt 1 ]; then printf '### %s #%d\n' "$id" "$k"; fi

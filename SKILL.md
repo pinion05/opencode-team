@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.5.0
+version: 1.5.1
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -272,6 +272,7 @@ if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
 10. **원시 `opencode api` 는** 백그라운드 서비스가 필요하고, 에러가 `HTTP 400 …` 텍스트로 오고,
     `timeout` 은 셸 함수를 못 돌린다. `team.sh` 가 이걸 전부 처리하니 되도록 `team.sh` 를 써라.
     `--model`·`--agent`·`--cwd` 도 생성 전에 검증한다(모르는 모델로 세션이 조용히 만들어지는 사고 방지).
+    **`python3` 이 없으면 `team.sh` 는 시작에서 명확히 끊는다**(`TEAM_PYTHON` 으로 경로 지정) — 전엔 파싱이 조용히 빈 값이 돼 `say` 가 빈 오류로 죽었다.
     **`opencode` 는 zsh PATH 에 없는 경우가 많다** (`~/.local/bin` 은 bash 로그인 셸에만 잡힘).
     `team.sh` 는 `OC_BIN` 을 스스로 해소하므로, 직접 호출이 필요하면 먼저 `OC_BIN` 을 export 하거나
     `"$HOME/.local/bin/opencode"` 절대경로를 써라. 실측(2026-12-02): `opencode api …` → `command not found`.
@@ -280,6 +281,9 @@ if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
 11. **depth limit** 은 `subagent` 도구에만 걸린다(기본 1). API `parentID` 경로는 무관.
 12. Code Mode(`execute`)에는 세션 메시징 도구가 없다(`opencode.session.rename/move` 뿐). 통로는
     **shell 의 `opencode api`** 아니면 `automation.create` 의 prompt 액션.
+13. **`agent.list` 가 0개면 `team.sh new` 가 전부 실패한다.** `opencode.json` 의 `policies` 에 `skill.use` + `effect: allow`
+    규칙이 있으면 에이전트 목록이 비는 사례가 보고됐다(이슈 #11, 도커 실측 — `deny` 는 무관). `team.sh` 는 이때 'agent.list 가 비어 있습니다' 로
+    안내한다. 워커가 하나도 안 띄워지면 먼저 `opencode api agent.list` 를 봐라.
 
 ## 10. 버전 · 업데이트
 
@@ -288,4 +292,4 @@ if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
 - **수정·배포**: ① `version` 올림(버그 수정=패치, 워크플로 추가=마이너, 구조 변경=메이저) ② `CHANGELOG.md` ③ 커밋+태그+푸시
 - 이 스킬은 스스로 성장합니다. 사용 중 불편·잘못된 정보·최적화 포인트가 있으면 **그 자리에서 gh 이슈로 올린다** (직접 수정·푸시 금지):
   `gh issue create -R pinion05/opencode-team --title "[스킬] …" --body "상황/기대/실측/제안"`. 실측은 `references/` 에.
-- 텍스트 다이어트: 설명을 늘리기보다 모순을 고치거나 전용 스크립트(`scripts/`)를 만든다. 수정했으면 `bash scripts/selftest.sh` 로 회귀 확인.
+- 텍스트 다이어트: 설명을 늘리기보다 모순을 고치거나 전용 스크립트(`scripts/`)를 만든다. 수정했으면 `bash scripts/selftest.sh` 로 회귀 확인(세션 밖 CI·도커에서도 돈다 — 세션·설정 의존 검사는 `SKIP` 으로 세고 실패로 세지 않는다).

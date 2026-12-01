@@ -116,9 +116,9 @@ case "$CMD" in
     ;;
   spawn)
     parse "$@"
-    [ -n "$PARENT" ] || err "세션 안에서 실행하세요(OPENCODE_SESSION_ID) 또는 --parent 지정"
     [ -n "$TAG" ] || TAG="s$(date +%m%d_%H%M%S)"
-    [[ "$TAG" =~ ^[A-Za-z0-9_]+$ ]] || err "--tag 는 영문·숫자·_ 만: $TAG"
+    [[ "$TAG" =~ ^[A-Za-z0-9_]+$ ]] || err "--tag 는 영문·숫자·_ 만: $TAG"   # 싼 검증(형식)을 환경 검증보다 먼저 — 세션 밖에서도 올바른 사유가 나온다
+    [ -n "$PARENT" ] || [ "$DRY" = 1 ] || err "세션 안에서 실행하세요(OPENCODE_SESSION_ID) 또는 --parent 지정"   # --dry-run 은 프롬프트만 보므로 부모 불필요(이슈 #9)
     # 청크: (a) chunks.txt 한 줄 = "제목 :: 담당"  (b) --chunk-dir: 파일 1개 = 워커 1개(내용을 프롬프트에 넣어 도구 없이 바로 읽게 한다)
     ITEMS=(); TITLES=(); BODIES=()
     if [ -n "$CDIR" ]; then

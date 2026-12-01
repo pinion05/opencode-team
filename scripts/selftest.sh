@@ -12,7 +12,10 @@ FULL=0   # 1 = 모델 호출 검사까지(응답·전달·병렬·스웜·아카
 while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --full) FULL=1; shift;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
 OC_BIN="${OC_BIN:-$(command -v opencode || true)}"; [ -n "$OC_BIN" ] || [ -x "$HOME/.opencode/bin/opencode" ] && OC_BIN="$HOME/.opencode/bin/opencode"
 raw() { "$OC_BIN" api "$@" 2>/dev/null; }
-TAG="selftest_$(date +%s)_$$"; MADE=(); PASS=0; FAIL=0
+# 세션 밖(CI·도커·cron)에서도 돈다: 세션/설정이 있어야만 의미 있는 검사는 SKIP 으로 세고 실패로 세지 않는다(이슈 #8, #10).
+OPENCODE_SESSION_ID="${OPENCODE_SESSION_ID:-}"; SESS=1; [ -n "$OPENCODE_SESSION_ID" ] || SESS=0
+TAG="selftest_$(date +%s)_$$"; MADE=(); PASS=0; FAIL=0; SKIP=0
+skip() { SKIP=$((SKIP+1)); echo "SKIP  $1 — $2"; }
 # 프리플라이트: 기본 모델이 살아 있나. 무료 라우터 한도 소진은 회귀 실패(exit 1)가 아니라 exit 2 로 구분한다.
 [ "$FULL" = 1 ] || true
 if [ "$FULL" = 1 ]; then
@@ -29,7 +32,7 @@ has()  { local name="$1" needle="$2" got="$3"; [[ "$got" == *"$needle"* ]] && ok
 cleanup() {
   [ $KEEP = 1 ] || for s in "${MADE[@]:-}"; do [ -n "$s" ] && [ "$s" != "${OPENCODE_SESSION_ID:-}" ] && "$T" kill "$s" >/dev/null 2>&1; done
   [ $KEEP = 1 ] || rm -rf "${W:-/tmp/opencode-selftest}"
-  echo "---- pass=$PASS fail=$FAIL"; exit $(( FAIL > 0 ? 1 : 0 ))
+  echo "---- pass=$PASS fail=$FAIL skip=$SKIP$([ $SESS = 0 ] && echo ' (세션 밖: 세션 의존 검사는 건너뜀)')"; exit $(( FAIL > 0 ? 1 : 0 ))
 }
 trap cleanup EXIT
 LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }   # 서브셸에서 부르지 말 것(MADE 가 닿지 않음)
@@ -47,13 +50,18 @@ printf '%s\n' "$swarm_out" | grep -v '^----'
 PASS=$((PASS + $(printf '%s\n' "$swarm_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$swarm_out" | grep -c '^FAIL')))
 
 echo "== model.config (team.sh model) =="
-check "model: test 지정됨" "1" "$([ -n "$("$T" model test 2>/dev/null)" ] && echo 1 || echo 0)"
-n=0; for m in $("$T" model swarm 2>/dev/null); do n=$((n+1)); done
-check "model: swarm 2종 이상" "2+" "$([ $n -ge 2 ] && echo "2+" || echo "$n")"
-check "model: N 번째 조회" "$("$T" model swarm 2>/dev/null | awk '{print $2}')" "$("$T" model swarm 2 2>/dev/null)"
+[ -n "$("$T" model test 2>/dev/null)" ] && ok "model: test 지정됨" || bad "model: test 지정됨" "model.config 의 SELFTEST_MODEL 이 비어 있다"
 check "model: all 에 config 경로" "1" "$("$T" model all 2>/dev/null | grep -c '^config')"
-WM="$("$T" model worker 2>/dev/null)"; LAST="$("$T" new "worker-default" --id "ses_${TAG}_wm" 2>&1)"; [[ "$LAST" == ses_* ]] && MADE+=("$LAST")
-check "new: --model 생략 → WORKER_MODEL 반영" "${WM:-/}" "$("$T" info "$LAST" | sed -n 's/.*model: //; s/ | variant.*//p')"
+if [ -n "$("$T" model swarm 2>/dev/null)" ]; then
+  n=0; for m in $("$T" model swarm 2>/dev/null); do n=$((n+1)); done
+  check "model: swarm 2종 이상" "2+" "$([ $n -ge 2 ] && echo "2+" || echo "$n")"
+  check "model: N 번째 조회" "$("$T" model swarm 2>/dev/null | awk '{print $2}')" "$("$T" model swarm 2 2>/dev/null)"
+else skip "model: swarm 2종 이상·N 번째 조회" "SWARM_MODELS 비어 있음"; fi
+WM="$("$T" model worker 2>/dev/null)"
+if [ -n "$WM" ]; then
+  LAST="$("$T" new "worker-default" --id "ses_${TAG}_wm" 2>&1)"; [[ "$LAST" == ses_* ]] && MADE+=("$LAST")
+  check "new: --model 생략 → WORKER_MODEL 반영" "$WM" "$("$T" info "$LAST" | sed -n 's/.*model: //; s/ | variant.*//p')"
+else skip "new: --model 생략 → WORKER_MODEL 반영" "WORKER_MODEL 비어 있음(빈 모델로 만들어지는 것이 기본 동작)"; fi
 fails "model: N 범위 초과"        $T model swarm 99
 fails "model: N 정수 아님"        $T model swarm x
 
@@ -97,13 +105,15 @@ v=$(raw session.get --param "sessionID=$NP" | jget '(d["data"].get("model") or {
 v=$(raw session.get --param "sessionID=$NP" | jget 'd["data"].get("permissions")'); check "API 자식: 권한 미상속(키 없음)" "None" "$v"
 PP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api perms","agent":"general","permissions":[{"action":"browser","resource":"*","effect":"allow"}]}' | jget 'd["data"]["id"]'); [ -n "$PP" ] && MADE+=("$PP")
 v=$(raw session.get --param "sessionID=$PP" | jget '",".join(p.get("effect","") for p in d["data"].get("permissions") or [])'); check "API 자식: permissions 명시 → 반영" "allow" "$v"
-has "PATH 유실에도 OC_BIN 절대경로 해소" "me    :" "$(env PATH=/usr/bin:/bin "$T" whoami 2>&1 | head -1)"
+has "PATH 유실에도 OC_BIN 절대경로 해소" "id     :" "$(env PATH=/usr/bin:/bin "$T" info "$A" 2>&1 | head -1)"   # whoami 대신 info — 세션 밖에서도 된다
 
 echo "== 스웜 기본 (swarm.sh, 모델 호출 없음) =="
 SW="$(dirname "$T")/swarm.sh"; ST="st${TAG}"
+if [ "$("$OC_BIN" models 2>/dev/null | grep -c .)" -gt 0 ]; then
 has "swarm models: 프리셋 섹션" "프리셋" "$("$SW" models)"
 check "swarm models: 프리셋 = model.config" "$("$T" model swarm 2>/dev/null | tr ' ' '\n' | sort | tr '\n' ' ')" "$("$SW" models | sed -n '/^프리셋/,/^무료/p' | grep '^  ' | sed 's/^  //' | sort | tr '\n' ' ')"
 "$SW" split README.md 4 "$W/sp" >/dev/null; check "swarm split: N 등분 파일 수" "4" "$(ls "$W/sp" | wc -l | tr -d ' ')"
+else skip "swarm models: 프리셋" "opencode models 가 비어 있음(이 환경엔 provider 없음)"; fi
 check "swarm split: 비어 있지 않은 줄 보존" "$(grep -c . README.md)" "$(cat "$W/sp"/chunk_*.txt | grep -c .)"
 printf '# 주석\necho :: run: echo OK . In the LAST line of your summary write exactly: W1_OK\ndate :: run: sleep 5 ; date . In the LAST line of your summary write exactly: W2_OK\n\n' > "$W/chunks.txt"
 fails "swarm spawn: 없는 chunks 파일" $SW spawn /nonexistent/chunks.txt --tag x
@@ -115,6 +125,7 @@ check "swarm spawn: 전부 실패 시 세션 안 생김" "$na0" "$("$T" ls --par
 mk "swarmroot" "ses_${TAG}_root" >/dev/null; RT="$LAST"
 n0=$("$T" ls --parent "$RT" | wc -l | tr -d ' ')
 o=$("$SW" spawn "$W/chunks.txt" --dry-run --tag dry --parent "$RT"); check "swarm dry-run: 프롬프트 2개만 출력" "2" "$(printf '%s\n' "$o" | grep -c '^---')"
+has "swarm dry-run: 세션 밖에서도 프롬프트 미리보기(이슈 #9)" "--- #1" "$(env -u OPENCODE_SESSION_ID "$SW" spawn "$W/chunks.txt" --dry-run --tag dry 2>&1)"
 check "swarm dry-run: 세션 안 생김" "$n0" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
 o=$("$SW" spawn --chunk-dir "$W/sp" --task "3줄 요약" --dry-run --tag dry --parent "$RT"); has "swarm chunk-dir dry-run: 본문 인라인" "<h1" "$o"; has "swarm chunk-dir dry-run: 담당 줄" "담당: sp 조각 2/4 — 3줄 요약" "$o"
 mk "[${ST}] #1 대기" "ses_swarm_${ST}_1" --parent "$RT" >/dev/null; mk "[${ST}] #3 대기" "ses_swarm_${ST}_3" --parent "$RT" >/dev/null
@@ -230,8 +241,16 @@ fi
 echo "== 목록 · 검색 · 기타 =="
 mk "$TAG searchme" "ses_${TAG}_s"; SR=$LAST
 has "ls --roots --search: 제목 검색" "$SR" "$("$T" ls --roots --search "$TAG searchme" --limit 100)"
-has "ls: 루트 목록에 내 세션" "$OPENCODE_SESSION_ID" "$(env -u OPENCODE_SESSION_ID "$T" ls --roots --limit 100)"
-has "whoami" "me    : $OPENCODE_SESSION_ID" "$("$T" whoami)"
+if [ $SESS = 1 ]; then
+  has "ls: 루트 목록에 내 세션" "$OPENCODE_SESSION_ID" "$(env -u OPENCODE_SESSION_ID "$T" ls --roots --limit 100)"
+  has "whoami" "me    : $OPENCODE_SESSION_ID" "$("$T" whoami)"
+else
+  has "세션 밖: whoami 는 명확히 거부" "OPENCODE_SESSION_ID 가 없습니다" "$("$T" whoami 2>&1)"
+fi
+has "python3 부재: 명확한 에러로 즉시 종료(이슈 #7)" "python3 가 필요합니다" "$(TEAM_PYTHON=nosuchpython3 "$T" info "$A" 2>&1)"
+has "say: --timeout 검증(이슈 #6)" "--timeout 은 1 이상의 정수" "$("$T" say "$A" x --timeout abc 2>&1)"
+fails "wait: --timeout 0" $T wait "$A" --timeout 0
+fails "wait: --timeout -5" $T wait "$A" --timeout -5
 "$T" jobs "$A" >/dev/null 2>&1 && ok "jobs: 정상" || bad "jobs: 정상" "에러"
 fails "send: 빈 sid" $T send "" "text"
 fails "read: 빈 sid" $T read ""

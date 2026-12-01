@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.1 — 2026-12-02
+
+- **이슈 정리** — 다른 세션들이 개발 중간 상태(작업 트리)에서 보고한 8건을 확인·수정:
+  - #4 `send --id` → `TEAM_SEND_RETRY: unbound variable` / #5 `has_user_msg: command not found`: 둘 다 1.4.0 에서 이미 수정(유닛 테스트가 잡음, 두 버전이 섞인 파일 정리). HEAD 에서 확인 후 종료.
+  - #6 `say`·`wait` 의 `--timeout` 값을 검증(1 이상 정수). 전엔 `timeout abc` 의 실패가 "세션 id 확인" 이라는 틀린 안내로 포장됐다.
+  - #7 `python3` 이 없으면 `team.sh` 가 시작에서 명확히 끊는다(`TEAM_PYTHON` 으로 경로 지정). 전엔 파싱이 조용히 빈 값이 되어 `say` 가
+    빈 오류로 종료했고, 에이전트가 그걸 보고 재시도해 같은 프롬프트가 중복 투입됐다. `say` 는 빈 오류로 끝나지 않는다.
+    (`say` 의 재전송 루프는 free-limit 문자가 있을 때만 돌므로 중복의 직접 원인이 아니다. `--id` 자동 생성은 의도적 재전송과 구분이 안 돼 넣지 않음.)
+  - #8/#10 selftest 가 세션 밖(CI·도커)에서 `OPENCODE_SESSION_ID` unbound 로 중단되고 거짓 실패를 내던 것 수정: 세션·설정
+    (`WORKER_MODEL`·`SWARM_MODELS`·provider 없음) 의존 검사는 `SKIP` 으로 세고 요약 줄에 `skip=N`. `PATH 유실` 검사는 `whoami` 대신 `info` 로.
+  - #9 `swarm.sh spawn --dry-run` 은 부모를 요구하지 않는다(세션 밖에서 프롬프트 미리보기 가능). tag 형식 검증을 환경 검증보다 먼저.
+  - #11 `graph.sh`: 입력이 **전부** 실패한 `reduce` 는 워커를 띄우지 않는다(지어낸 결과 방지), 일부 실패면 리듀서에게
+    '(없음 — 워커 실패)' 는 누락으로만 적으라고 지시. 실패가 있으면 최종 출력 맨 위에 경고 배너. `team.sh new` 는 `agent.list` 가
+    0개일 때 원인(`policies` 의 `skill.use allow`)을 안내한다 — 서버 동작 자체는 OpenCode 쪽이라 여기선 완화만.
+- selftest: 유닛 109 · 기본 183(세션 밖 182 + skip 1) · `--full` 242.
+
+
 ## 1.5.0 — 2026-12-02
 
 - **`scripts/graph.sh` — 팬아웃/팬인을 자유롭게 조합하는 실행기** (이슈 #1). 스펙 한 줄 = 노드 하나(`<id> = <op> …`):
