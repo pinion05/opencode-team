@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.4.0
+version: 1.5.0
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -34,6 +34,8 @@ $T whoami && $T siblings && $T send ses_형제 "[from 나] 메시지"
 # 저가 모델 병렬 스웜: 한 줄 = "제목 :: 담당" · 긴 문서는 split → --chunk-dir (N개 생성→바로 투입→메인으로 팬인):
 $(dirname $T)/swarm.sh spawn chunks.txt --background "한 줄"   # N개 발사(실패 격리), 끝나면 자동 보고 · status <tag>
 $(dirname $T)/swarm.sh split 문서.md 10 d/ && $(dirname $T)/swarm.sh spawn --chunk-dir d --task "5줄 요약"
+# 팬아웃/팬인 자유 조합(계층 집계·항목별 다단계·분기→합류): 스펙 한 줄 = 노드. 워커는 루트라 중간 보고가 메인에 안 옴
+$(dirname $T)/graph.sh plan g.spec && $(dirname $T)/graph.sh run g.spec   # run 은 셸 도구의 background 로 → 메인은 최종 출력 1번
 ```
 
 ## 1. 먼저 알아야 할 모델 (이걸 모르면 다 헷갈림)
@@ -161,7 +163,8 @@ opencode api session.prompt --param sessionID=ses_형제 -d '{"text":"…"}'
    실측: 워커가 손자를 만들고(`parent=워커` 확인) 결과를 받아 요약해 부모에 보고하는 전 과정 성공.
    손자의 `background-result` 는 **워커에게** 도착한다(중간 집계가 프로토콜 차원에서 공짜).
    **부모를 `kill` 하면 손자도 함께 삭제**된다(재삭제 시 404 — 정상). 2-hop 이상은 이 경로로 무제한 가능하지만,
-   지금 `swarm.sh` 는 depth-1 전용이라 계층 구조를 만들려면 손으로 짜야 한다 → 이슈 #1.
+   다만 계층 팬아웃/팬인을 워커가 직접 이 경로로 짜면 워커당 호출이 4~6배로 늘고 중간 요약이 전부 메인에 온다 —
+   모양이 복잡할 땐 **`scripts/graph.sh`(레시피 H)** 로 스펙만 쓴다(오케스트레이션은 스크립트, 워커는 호출 1회씩).
 6. 너는 사용자에게 직접 질문할 수 없다(`question` deny, `agent.get` 으로 권한 확인). 모호하면
    **각각 처리하고 최종 보고에 적어라.** 너의 최종 텍스트가 곧 부모에게 가는 보고다.
 
@@ -240,6 +243,13 @@ if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
 
 **G. 순차 파이프라인** — 각 단계를 자식으로 만들어 이전 단계 결과를 `send` 로 넘기고,
   최종 단계의 background-result 만 취합.
+
+**H. 자유 팬아웃/팬인 그래프** — 모양이 "메인→N→메인"보다 복잡할 때: 계층 집계, 항목별 다단계 파이프라인, 분기→합류.
+  `scripts/graph.sh plan <spec>`(계획: 노드별 항목·워커 수) → `run <spec>`(**셸 도구의 background** 로 — 메인은 명령 1번·결과 1번).
+  스펙은 한 줄에 `<id> = <op> …`: `split <파일> N` / `lines <파일>` / `file <파일>`(항목 생성) · `map <노드> "지시"`(항목마다 워커 1개,
+  `{{n}}/{{N}}` 치환, `--repeat K` 역할 분할) · `reduce <노드…> "지시"`(한 워커에 통합, `--group K` = 부분 팬인 → 계층 집계).
+  워커는 부모 없는 루트 세션이라 **중간 보고가 메인에 오지 않는다** — 메인 컨텍스트는 최종 노드 출력만큼만 늘고 워커는 호출 1회(≈10K).
+  부분 실패는 `(입력 없음)`으로 이어가고 끝에 실패 목록(exit 1). 실측: `references/swarm-notes.md`.
 
 ## 9. 팁 & 함정 (전부 실측)
 

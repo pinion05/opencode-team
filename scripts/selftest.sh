@@ -120,6 +120,14 @@ o=$("$SW" spawn --chunk-dir "$W/sp" --task "3줄 요약" --dry-run --tag dry --p
 mk "[${ST}] #1 대기" "ses_swarm_${ST}_1" --parent "$RT" >/dev/null; mk "[${ST}] #3 대기" "ses_swarm_${ST}_3" --parent "$RT" >/dev/null
 o=$("$SW" status "$ST" --parent "$RT"); has "swarm status: 미투입(생성만 됨) 감지" "미투입" "$o"; has "swarm status: 집계에 미투입 2" "미투입 2" "$o"; has "swarm status: 없음(생성 실패) 감지" "없음(생성 실패) #2" "$o"
 
+echo "== 그래프 기본 (graph.sh, 모델 호출 없음) =="
+G="$(dirname "$T")/graph.sh"; printf 'c = split README.md 4\ns = map c "3줄 요약" --cap 3\nm = reduce s "3개씩 묶기" --group 3\nf = reduce m "통합"\n' > "$W/g.spec"
+r0=$("$T" ls --roots --search "[g:" --limit 50 | wc -l | tr -d ' ')
+o=$("$G" plan "$W/g.spec" --work "$W/gplan" 2>&1); has "graph plan: 최종 노드 표시" "← 최종(메인에 출력)" "$o"; has "graph plan: 호출 합계(4+2+1)" "워커 호출 합계 7회" "$o"
+check "graph plan: 세션 안 생김" "$r0" "$("$T" ls --roots --search "[g:" --limit 50 | wc -l | tr -d ' ')"
+printf 'x = map nope "q"\n' > "$W/gbad.spec"; fails "graph plan: 정의 안 된 입력 노드" $G plan "$W/gbad.spec"
+fails "graph: 없는 spec" $G plan /nonexistent/spec.txt
+
 if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
 has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 150)"
@@ -150,7 +158,8 @@ n0=$(idles "$A")
 for i in 1 2 3 4 5; do "$T" send "$A" "STEER_$i: remember the word S$i ." >/dev/null; done
 "$T" wait "$A" --timeout 150 >/dev/null
 all=$("$T" read "$A" --all); for i in 1 2 3 4 5; do has "rapid steer: S$i 전달" "S$i" "$all"; done
-check "rapid steer: 한 번의 실행으로 처리" "$((n0+1))" "$(idles "$A")"
+# 실행 수는 모델 속도에 달렸다(실측: 빠른 모델은 첫 steer 에 바로 답해 2번의 실행이 됨) — 경성 검사는 전달(위)만, 실행 수는 관측.
+echo "NOTE  rapid steer: $(( $(idles "$A") - n0 ))번의 실행으로 처리 (1 이면 한 실행에 합류, 2 여도 유실은 없음)"
 "$T" send "$A" "DORMANT_A (reply DORMANT_A_SEEN)" --no-resume >/dev/null; "$T" send "$A" "DORMANT_B (reply DORMANT_B_SEEN)" --no-resume >/dev/null
 check "inbox: dormant 2건 대기" "2" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
 "$T" send "$A" "WAKE (reply WAKE_SEEN)" >/dev/null; "$T" wait "$A" --timeout 150 >/dev/null
@@ -207,6 +216,13 @@ o=$("$SW" spawn --chunk-dir "$W/cd" --task "3줄 요약" --tag "cd${TAG}" --pare
 o="$("$T" read "ses_swarm_cd${TAG}_1")"
 check "swarm chunk-dir: 워커 보고 있음" "1" "$([ -n "$o" ] && echo 1 || echo 0)"
 if grep -q '"' <<<"$o"; then echo "NOTE  chunk-dir: 원문 인용 구절 포함"; else echo "NOTE  chunk-dir: 인용부호 없음(모델 순응)"; fi
+printf 'c = split README.md 2\ns = map c "이 조각을 3줄로 요약" --cap 3\nr = reduce s "두 요약을 합쳐 3줄로"\n' > "$W/g.spec"
+o=$("$G" run "$W/g.spec" --run-id "g${TAG}" --keep 2>&1); rc=$?
+[ $rc -eq 0 ] && ok "graph run(실서버): exit 0" || bad "graph run(실서버): exit 0" "rc=$rc out=[$(printf '%s' "$o" | head -c 300)]"
+has "graph run(실서버): 최종 출력 1개" "## r (1개)" "$o"; has "graph run(실서버): 토큰 집계" "토큰 ≈" "$o"
+check "graph run(실서버): 워커 3개(2 map + 1 reduce) 전부 루트" "3" "$("$T" ls --roots --search "[g:g${TAG}]" --limit 50 | wc -l | tr -d ' ')"
+check "graph run(실서버): 메인의 자식 아님 → 중간 보고가 메인에 안 옴" "0" "$("$T" ls --search "[g:g${TAG}]" --limit 50 | wc -l | tr -d ' ')"
+for s in $($T ls --roots --search "[g:g${TAG}]" --limit 50 | awk '{print $1}'); do MADE+=("$s"); done
 
 else
   echo "== 응답 · 전달 · 병렬 · 스웜: 모델 호출 검사는 --full 에서 실행 (건너뜀) =="

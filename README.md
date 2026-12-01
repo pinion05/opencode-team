@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/github/v/tag/pinion05/opencode-team?style=flat-square" alt="version"></a>
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
-  <img src="https://img.shields.io/badge/selftest-186%20checks-2ea44f?style=flat-square" alt="selftest">
+  <img src="https://img.shields.io/badge/selftest-234%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
   <br/>
   <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
@@ -81,6 +81,15 @@ $S spawn chunks.txt --background "한 줄"   # N개 발사(하나 실패해도 �
 $S status <tag>                            # 워커별 상태 · 미투입/없음 집계
 $S split 문서.md 10 chunks/                # 긴 문서 N 등분(빈 줄 경계)
 $S spawn --chunk-dir chunks --task "5줄 요약"   # 파일 1개 = 워커 1개, 바로 투입 → 메인으로 팬인
+
+# 팬아웃/팬인을 자유롭게 조합: 스펙 한 줄 = 노드. 워커는 루트라 중간 보고가 메인에 안 오고, 메인은 최종 출력 1번만 본다
+G=~/.agents/skills/opencode-team/scripts/graph.sh
+printf 'c = split README.md 10
+s = map c "3줄로 요약" --cap 3
+m = reduce s "5개씩 묶기" --group 5
+f = reduce m "최종 10줄"
+' > g.spec
+$G plan g.spec && $G run g.spec   # run 은 셸 도구의 background 로
 ```
 
 그리고 이게 끝나면: 워커가 **끝날 때마다 부모에게 자동 보고**한다. 폴링은 없다. A 결과를 B에게 넘기는 것도 `send` 한 줄이고, 형제에게 보내면 응답은 그 형제의 부모로 돌아온다. 누가 답을 받는지는 설계 단계에서 정하면 된다.
@@ -97,7 +106,7 @@ $S spawn --chunk-dir chunks --task "5줄 요약"   # 파일 1개 = 워커 1개, 
 
 **블라인드 테스트.** 스킬 §6만 읽은 서브에이전트가, 지시 없이, 형제를 찾아 메시지를 보냈고 수신자의 보고가 부모에게 돌아왔다. 왕복이 성립한다.
 
-**186개 회귀 검사.** 모델 호출 없이 약 20초에 돌아가는 131개가 기본이고, `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
+**234개 회귀 검사.** 모델 호출 없이 약 30초에 돌아가는 174개가 기본이고, `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
 
 **자주 틀리는 것들 - 미리 알려준다:**
 
@@ -141,6 +150,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | | 언제 | 핵심 |
 |---|---|---|
 | **A. 병렬 스웜** | 독립 청크 5~20개 | 저가 모델 2종 혼합, `swarm.sh spawn`(실패 격리·재실행은 빠진 것만) 또는 `split` + `--chunk-dir`, `status` 의 `failed` 는 재스폰 |
+| **H. 팬인/팬아웃 그래프** | 계층 집계·항목별 다단계 파이프라인·분기→합류 | `graph.sh`: `split/lines/file` → `map`(항목마다 워커) → `reduce`(`--group` 부분 팬인). 워커는 루트 → 메인은 최종 출력만 |
 | **B. 질의응답** | 실행 중인 워커에게 바로 | `say` - 현재 도구 호출 끝난 직후 답하고 원래 작업 계속 |
 | **C. 핸드오프** | A 끝 → B 로 | A 결과를 요약해 `send` |
 | **D. 브로드캐스트** | 전원 공지 | `notify` - 깨어난 수만큼 토큰 든다 |
@@ -155,7 +165,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / ls / whoami / siblings / jobs / stop / kill` |
 | [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir` 인라인 청크 |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) · [`selftest_swarm.py`](scripts/selftest_swarm.py) | 회귀 - 기본 131검사(모델 호출 0, 약 20초) · `--full` 186검사(기본 모델은 `model.config`) / 유닛 7 + 스웜 66(가짜 서버) |
+| [`scripts/graph.sh`](scripts/graph.sh) | `plan / run` - 팬아웃/팬인 스펙 실행기. 워커는 루트 세션 → 메인에 중간 보고 없음 |
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) · [`selftest_swarm.py`](scripts/selftest_swarm.py) | 회귀 - 기본 174검사(모델 호출 0, 약 30초) · `--full` 234검사(기본 모델은 `model.config`) / 유닛: say·read 본문 7 + 스웜 오케스트레이션·send 재시도 66 + 그래프 38(가짜 서버) |
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
 | [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점) |
 
@@ -166,8 +177,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 **검증** - OpenCode 를 올린 뒤 동작이 이상하면:
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 131개, 약 20초
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(186개), 기본 모델은 model.config 의 SELFTEST_MODEL
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 174개, 약 30초
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(234개), 기본 모델은 model.config 의 SELFTEST_MODEL
 SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
 ```
 

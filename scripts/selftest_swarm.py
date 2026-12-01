@@ -3,7 +3,7 @@
 가짜 opencode 바이너리(상태 파일 1개)로 검증한다. 서버·모델 호출 없음.
 usage: python3 scripts/selftest_swarm.py <스킬 폴더>   → PASS/FAIL 줄 출력, 실패 시 exit 1
 """
-import json, os, pathlib, shutil, subprocess, sys, tempfile
+import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
 skill = pathlib.Path(sys.argv[1]).resolve()
 T, SW = skill / "scripts" / "team.sh", skill / "scripts" / "swarm.sh"
@@ -33,7 +33,7 @@ while i < len(a):
     else:
         i += 1
 sess = s["sessions"]; env = os.environ
-hit = lambda k, sid: sid in env.get(k, "").split(",")
+hit = lambda k, sid: "*" in env.get(k, "").split(",") or sid in env.get(k, "").split(",")
 if op == "model.list":
     out = {"data": [{"providerID": "p", "id": "m1"}, {"providerID": "p", "id": "m2"}]}
 elif op == "agent.list":
@@ -54,8 +54,17 @@ elif op == "session.prompt":
     if hit("FAKE_HANG_SEND", sid):
         time.sleep(30)
     mid = body.get("id") or "msg_%d" % len(sess[sid]["msgs"])
-    sess[sid]["msgs"].append({"id": mid, "type": "user", "text": body.get("text"), "time": {"created": len(sess[sid]["msgs"]) + 1}})
-    s["prompts"].append([sid, body.get("text") or ""])
+    txt = body.get("text") or ""
+    sess[sid]["msgs"].append({"id": mid, "type": "user", "text": txt, "time": {"created": len(sess[sid]["msgs"]) + 1}})
+    s["prompts"].append([sid, txt])
+    k = len(sess[sid]["msgs"])   # 동기 실행 흉내: 워커는 받은 내용을 곧바로 요약해 답하고 끝난다
+    if "--- 항목 ---" in txt:
+        first = txt.split("--- 항목 ---", 1)[1].split("--- 끝 ---", 1)[0].strip().splitlines()
+        reply = "ACK item: " + (first[0] if first else "(빈 항목)")[:40]
+    else:
+        reply = "ACK results=%d" % txt.count("--- 결과 ")
+    sess[sid]["msgs"].append({"id": "a%d" % k, "type": "assistant", "content": [{"type": "text", "text": reply}], "time": {"created": k + 1}})
+    sess[sid]["msgs"].append({"id": "i%d" % k, "type": "idle", "outcome": "succeeded", "time": {"created": k + 2}})
     out = {"data": {"id": mid, "delivery": "queue" if body.get("delivery") == "queue" else "steer"}}
 elif op == "session.message.list":
     ms = sess[params["sessionID"]]["msgs"]
@@ -70,6 +79,10 @@ elif op == "session.list":
     out = {"data": xs}
 elif op == "session.get":
     out = {"data": sess[params["sessionID"]]}
+elif op == "experimental.session.wait":
+    out = {"data": {"ok": True}}
+elif op == "session.remove":
+    sid = params.get("sessionID"); sess.pop(sid, None); out = {"data": {"id": sid}}
 else:
     print("HTTP 400 unknown op " + op); sys.exit(1)
 save(s); print(json.dumps(out))
@@ -219,6 +232,61 @@ n0 = len(calls(sid)); rc, out, err = run([str(T), "send", sid, "x", "--id", "msg
 check("send 재시도: 즉시 에러는 재시도 안 함", len(calls(sid)) - n0, 1); check("send 재시도: 즉시 에러 exit 1", rc, 1)
 rc, out, err = run([str(T), "send", sid, "ok", "--id", "msg_ok"])
 check("send: 정상 투입은 그대로 성공", (rc, out.strip()), (0, "msg_ok steer"))
+
+# 11) graph.sh: 자유 팬아웃/팬인 — lines → map → reduce(--group) + file → map(--repeat) → reduce(다이아몬드)
+G = os.path.join(skill, "scripts", "graph.sh")
+open(os.path.join(work, "todo.txt"), "w").write("첫째 할 일\n# 주석\n둘째 할 일\n셋째 할 일\n")
+open(os.path.join(work, "note.txt"), "w").write("리뷰할 메모 본문\n")
+open(os.path.join(work, "big.txt"), "w").write("x" * 70000)
+spec = os.path.join(work, "spec.txt")
+open(spec, "w").write('items = lines todo.txt\ns1 = map items "요약 {{n}}/{{N}}" --cap 2\nmid = reduce s1 "묶기" --group 2\none = file note.txt\n'
+                     'rev = map one "리뷰어 {{n}}/{{N}}" --repeat 2\nfinal = reduce mid rev "최종 보고"\n')
+gw = os.path.join(work, "g")
+n0 = len(st()["sessions"])
+rc, out, err = run([G, "plan", spec, "--work", gw, "--models", "p/m1,p/m2"])
+check("graph plan: exit 0", rc, 0)
+check("graph plan: 노드별 항목 수(항목, 워커)", [re.search(r"\s(\d+)\s+(\d+)\s", l).groups() for l in out.splitlines() if re.search(r"\s(\d+)\s+(\d+)\s", l)],
+      [("3", "0"), ("3", "3"), ("2", "2"), ("1", "0"), ("2", "2"), ("1", "1")])
+has("graph plan: 최종 노드 표시", "← 최종(메인에 출력)", out); has("graph plan: 호출 합계", "워커 호출 합계 8회", out)
+check("graph plan: 세션 안 생김", len(st()["sessions"]), n0)
+creates = lambda pre: [json.loads(c.split(" -d ", 1)[1]) for c in st()["calls"] if c.startswith("api session.create -d ") and ('"id": "ses_g%s_' % pre) in c]
+rc, out, err = run([G, "run", spec, "--work", gw, "--models", "p/m1,p/m2", "--run-id", "t1"])
+check("graph run: exit 0", rc, 0)
+has("graph run: 최종 출력 헤더", "## final (1개)", out); has("graph run: 최종 출력 본문(입력 4개를 받은 리듀서)", "ACK results=4", out)
+has("graph run: 요약 줄", "워커 8회 호출", out); has("graph run: 실패 0", "실패 0", out)
+check("graph run: 워커 8개 생성 후 전부 삭제", (len(creates("t1")), len(st()["sessions"]) - n0), (8, 0))
+check("graph run: 워커는 전부 루트(부모 없음 → 누구도 깨우지 않음)", sorted(str(c.get("parentID")) for c in creates("t1")), ["None"] * 8)
+check("graph run: 모델 라운드로빈(p/m2 는 각 노드의 짝수번)", sorted(c["id"] for c in creates("t1") if c["model"]["id"] == "m2"), ["ses_gt1_mid_2", "ses_gt1_rev_2", "ses_gt1_s1_2"])
+check("graph run: 워커 제목", sorted(c["title"] for c in creates("t1"))[0], "[g:t1] final #1")
+pr = {p[0]: p[1] for p in st()["prompts"]}
+sid = lambda node, k: "ses_gt1_%s_%d" % (node, k)
+has("graph map: {{n}}/{{N}} 치환", "요약 2/3", pr[sid("s1", 2)]); has("graph map: #2 는 둘째 줄", "둘째 할 일", pr[sid("s1", 2)])
+check("graph map: #3 는 셋째 줄(# 주석 제외)", ("셋째 할 일" in pr[sid("s1", 3)], "주석" in pr[sid("s1", 3)]), (True, False))
+has("graph map: --cap 반영", "출력은 2줄 이내", pr[sid("s1", 1)])
+check("graph reduce --group: #1 은 s1#1+s1#2", ("ACK item: 첫째 할 일" in pr[sid("mid", 1)], "ACK item: 둘째 할 일" in pr[sid("mid", 1)]), (True, True))
+check("graph reduce --group: #2 는 s1#3 만", ("ACK item: 셋째 할 일" in pr[sid("mid", 2)], "ACK item: 첫째 할 일" in pr[sid("mid", 2)]), (True, False))
+check("graph map --repeat: 같은 항목 2회 + 역할 번호", ("리뷰할 메모 본문" in pr[sid("rev", 1)], "리뷰할 메모 본문" in pr[sid("rev", 2)], "리뷰어 2/2" in pr[sid("rev", 2)]), (True, True, True))
+check("graph reduce(다이아몬드): 입력 4개 라벨", [l.split(" ---")[0] for l in pr[sid("final", 1)].splitlines() if l.startswith("--- 결과 ")], ["--- 결과 1/4 (mid #1)", "--- 결과 2/4 (mid #2)", "--- 결과 3/4 (rev #1)", "--- 결과 4/4 (rev #2)"])
+check("graph 최종 파일", open(os.path.join(gw, "final", "final.txt")).read().strip(), "ACK results=4")
+rc, out, err = run([G, "run", spec, "--work", gw + "k", "--models", "p/m1", "--keep", "--quiet", "--run-id", "t2"])
+check("graph --keep --quiet: exit 0", rc, 0)
+check("graph --keep: 워커 8개 남고 전부 루트", (len(creates("t2")), sorted(str(c.get("parentID")) for c in creates("t2"))), (8, ["None"] * 8))
+has("graph --quiet: 경로만", "최종 출력: " + os.path.join(gw + "k", "final", "final.txt"), out)
+rc, out, err = run([G, "run", spec, "--work", gw + "p", "--models", "p/m1", "--run-id", "t3"], FAKE_FAIL_SEND="ses_gt3_s1_2")
+check("graph 부분 실패: exit 1", rc, 1); has("graph 부분 실패: 실패 1개만", "실패 1개", out); has("graph 부분 실패: 나머지는 끝까지 진행", "ACK results=4", out)
+has("graph 부분 실패: 다음 단계는 빈 입력 표시로 진행", "(입력 없음)", [t for s_, t in st()["prompts"] if s_ == "ses_gt3_mid_1"][0])
+rc, out, err = run([G, "run", spec, "--work", gw + "f", "--models", "p/m1", "--run-id", "t4"], FAKE_FAIL_SEND="*")
+check("graph 전부 실패: exit 1", rc, 1); has("graph 전부 실패: 8개 보고", "실패 8개", out)
+check("graph 전부 실패: 세션 정리됨", len([x for x in st()["sessions"] if x.startswith("ses_gt4_")]), 0)
+open(os.path.join(work, "big.spec"), "w").write('big = file big.txt\nm = map big "q"\n')
+rc, out, err = run([G, "run", os.path.join(work, "big.spec"), "--work", gw + "b", "--models", "p/m1"])
+check("graph: 60KB 초과 항목은 거절(exit 1)", rc, 1); has("graph: 거절 사유", "항목이 너무 큼", err)
+open(os.path.join(work, "bad.spec"), "w").write('x = map nope "q"\n')
+rc, out, err = run([G, "run", os.path.join(work, "bad.spec"), "--models", "p/m1"])
+check("graph: 정의 안 된 입력 노드 → exit 1", rc, 1); has("graph: 사유", "정의되지 않았다", err)
+open(os.path.join(work, "cycle.spec"), "w").write('a = reduce b "q"\nb = file note.txt\n')
+rc, out, err = run([G, "plan", os.path.join(work, "cycle.spec"), "--models", "p/m1"])
+check("graph: 입력이 뒤에 정의된 순서(전방 참조) 거절", rc, 1)
 
 shutil.rmtree(work, ignore_errors=True)
 fails = res.count(False)

@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# graph.sh — 팬아웃/팬인을 자유롭게 조합하는 실행기. 스펙 한 줄 = 노드 하나. 메인은 이 스크립트를 한 번 돌리고 최종 출력만 받는다.
+#   워커는 부모 없는 루트 세션 → 누구도 깨우지 않는다. 대기·수집·다음 단계 전달은 이 스크립트가 한다(모델이 오케스트레이션하지 않는다).
+# usage:
+#   graph.sh run <spec.txt> [옵션]    실행. 끝나면 최종 노드(어느 노드의 입력도 아닌 것)의 출력을 찍는다. 실패가 있으면 exit 1
+#   graph.sh plan <spec.txt>          계획만: 노드별 항목 수·워커 수·최종 노드 표시(세션 안 생김)
+#     --cap N(기본 15)  --models a,b  --agent general|explore  --max-parallel K(기본 25)  --timeout S(기본 300)
+#     --keep(워커 세션을 안 지움)  --quiet(최종 출력 대신 파일 경로만)  --work <dir>  --run-id NAME(기본: 시각_pid)
+# spec: 한 줄에 <id> = <op> <입력…> "<지시>" [옵션]. 위에서부터 실행되므로 입력 노드가 먼저 와야 한다.
+#   split <파일> <N>        파일을 N 등분(빈 줄 경계) → 항목 N개      lines <파일>   비어 있지 않은 줄 = 항목(# 시작 줄 제외)
+#   file  <파일>            파일 전체 = 항목 1개
+#   map   <노드> "<지시>"    항목마다 워커 1개(팬아웃). 항목은 본문에 인라인. {{n}} {{N}} 치환. --repeat K: 항목 1개를 K 번(역할 분할)
+#   reduce <노드…> "<지시>"  입력 노드의 모든 항목을 워커 1개에게(팬인) → 항목 1개. --group K: K개씩 묶어 부분 팬인 → ceil(M/K)개(계층 집계)
+#   노드 옵션: --cap N  --models a,b  --agent A  --group K  --repeat K.   입력을 여럿 받는 reduce 로 분기→합류(다이아몬드)를 만든다.
+# 메인에서는 셸 도구의 background 로 돌린다 → 메인은 명령 한 번, 결과 한 번. 중간 워커의 보고는 메인에 오지 않는다.
+set -euo pipefail
+T="$(cd "$(dirname "$0")" && pwd)/team.sh"   # team.sh 가 OC_BIN(opencode 절대경로)을 해소한다
+SW="$(cd "$(dirname "$0")" && pwd)/swarm.sh"
+OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
+[ -n "$OC_BIN" ] || for c in "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode" /usr/local/bin/opencode; do
+  [ -x "$c" ] && OC_BIN="$c" && break
+done
+export OC_BIN
+usage() { sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+err() { echo "[graph.sh] $*" >&2; exit 1; }
+[ $# -ge 1 ] || usage
+CMD="$1"; shift
+[ "$CMD" = run ] || [ "$CMD" = plan ] || usage
+
+CAP=15; MODELS=""; AGENT=general; MAXP=25; TIMEOUT=300; KEEP=0; QUIET=0; WORK=""; SPEC=""; RID=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cap) CAP="$2"; shift 2;; --models) MODELS="$2"; shift 2;; --agent) AGENT="$2"; shift 2;;
+    --max-parallel) MAXP="$2"; shift 2;; --timeout) TIMEOUT="$2"; shift 2;;
+    --keep) KEEP=1; shift;; --quiet) QUIET=1; shift;; --work) WORK="$2"; shift 2;; --run-id) RID="$2"; shift 2;;
+    -*) err "unknown flag $1";; *) SPEC="$1"; shift;;
+  esac
+done
+[ -n "$SPEC" ] && [ -f "$SPEC" ] || err "usage: graph.sh $CMD <spec.txt>"
+blank() { [[ "$1" =~ ^[[:space:]]*$ ]]; }
+fail() { FAILED+=("$1"); echo "[graph.sh] 실패: $1" >&2; }
+
+# ── 스펙 파싱 ─────────────────────────────────────────────────────────────
+declare -a N_ID=() N_OP=() N_IN=() N_PROMPT=() N_OPT=() N_LINE=()
+declare -A N_IDX=()
+parse_spec() {
+  local ln=0 line id rest op pre prompt post
+  while IFS= read -r line; do
+    ln=$((ln+1)); line="${line%$'\r'}"
+    if blank "$line" || [[ "$line" =~ ^[[:space:]]*# ]]; then continue; fi
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.+)$ ]] || err "spec $ln행: <id> = <op> … 형식이어야 합니다: ${line:0:60}"
+    id="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+    [ -z "${N_IDX[$id]:-}" ] || err "spec: 노드 id 중복: $id"
+    N_IDX[$id]=${#N_ID[@]}
+    op="${rest%%[[:space:]]*}"; rest="${rest#"$op"}"
+    if [[ "$rest" == *\"* ]]; then
+      pre="${rest%%\"*}"; prompt="${rest#*\"}"; prompt="${prompt%%\"*}"; post="${rest#*\"}"; post="${post#*\"}"
+    else
+      pre="$rest"; prompt=""; post=""
+    fi
+    N_ID+=("$id"); N_OP+=("$op"); N_IN+=("$(echo $pre)"); N_PROMPT+=("$prompt"); N_OPT+=("$post"); N_LINE+=("$ln")
+  done < "$SPEC"
+  [ ${#N_ID[@]} -ge 1 ] || err "spec 에 노드가 없습니다: $SPEC"
+}
+node_opt() {  # node_opt "<옵션 문자열>" <키> <기본값> → 마지막에 지정된 값
+  local post="$1" key="$2" found="$3" k; local -a ws
+  read -r -a ws <<<"$post"
+  for k in "${!ws[@]}"; do
+    if [ "${ws[$k]}" = "$key" ] && [ "$k" -lt $(( ${#ws[@]} - 1 )) ]; then found="${ws[$((k + 1))]}"; fi
+  done
+  printf '%s' "$found"
+}
+validate_spec() {
+  local i id op w; local -a ins
+  for i in "${!N_ID[@]}"; do
+    id="${N_ID[$i]}"; op="${N_OP[$i]}"; read -r -a ins <<<"${N_IN[$i]}"
+    case "$op" in
+      split) [ ${#ins[@]} -eq 2 ] && [[ "${ins[1]:-}" =~ ^[1-9][0-9]*$ ]] || err "spec ${N_LINE[$i]}행 $id: split <파일> <N>";;
+      lines|file) [ ${#ins[@]} -eq 1 ] && [ -z "${N_PROMPT[$i]}" ] || err "spec ${N_LINE[$i]}행 $id: $op <파일> (지시 없음)";;
+      map) [ ${#ins[@]} -eq 1 ] && [ -n "${N_PROMPT[$i]}" ] || err "spec ${N_LINE[$i]}행 $id: map <노드> \"지시\"";;
+      reduce) [ ${#ins[@]} -ge 1 ] && [ -n "${N_PROMPT[$i]}" ] || err "spec ${N_LINE[$i]}행 $id: reduce <노드…> \"지시\"";;
+      *) err "spec ${N_LINE[$i]}행 $id: 알 수 없는 op $op (split/lines/file/map/reduce)";;
+    esac
+    for w in "${ins[@]}"; do
+      case "$op" in map|reduce) [ -n "${N_IDX[$w]:-}" ] && [ "${N_IDX[$w]}" -lt "$i" ] || err "spec ${N_LINE[$i]}행 $id: 입력 노드 '$w' 가 그 전에 정의되지 않았다";; esac
+    done
+  done
+}
+sinks() {  # 어느 노드의 입력도 아닌 노드 id 목록
+  local i w out=""; local -a ins used=()
+  for i in "${!N_ID[@]}"; do
+    case "${N_OP[$i]}" in map|reduce) read -r -a ins <<<"${N_IN[$i]}"; for w in "${ins[@]}"; do used+=("$w"); done;; esac
+  done
+  for i in "${!N_ID[@]}"; do
+    w="${N_ID[$i]}"
+    if ! printf '%s\n' "${used[@]:-}" | grep -qxF -- "$w"; then out+="$w "; fi
+  done
+  printf '%s' "$out"
+}
+
+# ── 워커 실행(루트 세션 · 생성→투입→idle 대기→읽기→삭제) ─────────────────
+idles() {  # 세션의 idle 이벤트 수
+  local n; n="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" api session.message.list --param "sessionID=$1" --param "type=idle" --param "limit=50" 2>/dev/null | grep -o '"type": *"idle"' | wc -l)"
+  printf '%s' "${n:-0}"
+}
+model_pick() {  # model_pick "<노드 models csv>" <k>
+  local -a ms; if [ -n "$1" ]; then read -r -a ms <<<"${1//,/ }"; else read -r -a ms <<<"$MODELS"; fi
+  [ ${#ms[@]} -gt 0 ] || err "쓸 모델이 없다 — model.config 의 SWARM_MODELS 또는 --models"
+  printf '%s' "${ms[$(( ($2 - 1) % ${#ms[@]} ))]}"
+}
+launch() {  # launch <노드> <k> <프롬프트> <모델> <agent>  → 상태를 $WORK/w/<노드>.<k>.{sid,n0} 에
+  local id="$1" k="$2" P="$3" m="$4" agent="$5" e
+  local sid="ses_g${RUN}_${id}_${k}"
+  if ! e="$("$T" new "[g:$RUN] $id #$k" --model "$m" --agent "$agent" --id "$sid" 2>&1 >/dev/null)"; then fail "$id #$k 생성: $(head -n1 <<<"$e" | cut -c1-120)"; return 1; fi
+  MADE+=("$sid")
+  local n0; n0="$(idles "$sid")"
+  if ! e="$("$T" send "$sid" "$P" --id "msg_g${RUN}_${id}_${k}" 2>&1 >/dev/null)"; then fail "$id #$k 투입: $(head -n1 <<<"$e" | cut -c1-120)"; return 1; fi
+  printf '%s' "$sid" > "$WORK/w/$id.$k.sid"; printf '%s' "$n0" > "$WORK/w/$id.$k.n0"
+}
+collect() {  # collect <노드> <k> → 마지막 응답을 $WORK/out/<노드>/<k>.txt 에
+  local id="$1" k="$2" sid n0 rc tries=0 out tok
+  sid="$(cat "$WORK/w/$id.$k.sid")"; n0="$(cat "$WORK/w/$id.$k.n0")"
+  while :; do   # wait 는 '아직 시작 전'에도 바로 반환한다 → 새 idle 이벤트가 생겼는지로 완료를 본다
+    rc=0; "$T" wait "$sid" --timeout "$TIMEOUT" >/dev/null 2>&1 || rc=$?
+    if [ "$(idles "$sid")" -gt "$n0" ]; then break; fi
+    if [ "$rc" -ne 0 ]; then fail "$id #$k: ${TIMEOUT}s 안에 끝나지 않음"; return 1; fi
+    tries=$((tries + 1)); if [ "$tries" -ge 40 ]; then fail "$id #$k: 20s 가 지나도 실행이 시작되지 않음"; return 1; fi
+    sleep 0.5
+  done
+  out="$("$T" read "$sid" 2>/dev/null || true)"; out="${out#"--- assistant"$'\n'}"
+  if [ -z "$out" ]; then fail "$id #$k: 응답 텍스트 없음"; return 1; fi
+  printf '%s\n' "$out" > "$WORK/out/$id/$k.txt"
+  CALLS=$((CALLS + 1))
+  tok="$("$T" info "$sid" 2>/dev/null | sed -n 's/^tokens : //p')"
+  [ -n "$tok" ] && TOKENS=$((TOKENS + "$(printf '%s' "$tok" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sum(v for v in d.values() if isinstance(v,int)) + sum((d.get("cache") or {}).values()))' 2>/dev/null || echo 0)"))
+  if [ "$KEEP" = 0 ]; then "$T" kill "$sid" >/dev/null 2>&1 || true; fi
+}
+run_batch() {  # run_batch <노드> <cap> <models> <agent> — 파라미터 BK[] BP[] 를 MAXP 개씩 웨이브로 실행하고 out/<노드>/<k>.txt 에 모은다
+  local id="$1" cap="$2" models="$3" agent="$4" i j k
+  mkdir -p "$WORK/out/$id" "$WORK/w"
+  for ((i = 0; i < ${#BK[@]}; i += MAXP)); do
+    for ((j = i; j < ${#BK[@]} && j < i + MAXP; j++)); do
+      launch "$id" "${BK[$j]}" "${BP[$j]}" "$(model_pick "$models" "${BK[$j]}")" "$agent" || true
+    done
+    for ((j = i; j < ${#BK[@]} && j < i + MAXP; j++)); do
+      [ -f "$WORK/w/$id.${BK[$j]}.sid" ] || continue
+      collect "$id" "${BK[$j]}" || true
+    done
+  done
+}
+map_prompt() {  # <지시> <n> <N> <항목> <cap>
+  local p="$1"; p="${p//\{\{n\}\}/$2}"; p="${p//\{\{N\}\}/$3}"
+  printf '%s\n' "병렬 파이프라인의 한 단계를 맡은 워커입니다. 당신의 결과는 전체의 일부다." "과업: $p" "--- 항목 ---" "$4" "--- 끝 ---" \
+    "출력은 ${5}줄 이내로. 이 항목만 근거로 삼을 것(도구 호출이 필요 없다). 시크릿은 마스킹."
+}
+reduce_prompt() {  # <지시> <cap> — 파라미터 RL[](라벨) RV[](값)
+  local i; printf '%s\n' "여러 워커의 결과를 통합하는 집계자입니다. 과업: $1"
+  for ((i = 0; i < ${#RV[@]}; i++)); do printf '%s\n%s\n' "--- 결과 $((i + 1))/${#RV[@]} (${RL[$i]}) ---" "${RV[$i]}"; done
+  printf '%s\n' "--- 끝 ---" "출력은 ${2}줄 이내로. 아래 결과만 근거로 삼을 것(도구 호출이 필요 없다). 출처가 중요하면 (결과 번호)를 붙일 것."
+}
+
+# ── 실행 ──────────────────────────────────────────────────────────────────
+RUN="${RID:-g$(date +%m%d_%H%M%S)_$$}"
+[[ "$RUN" =~ ^[A-Za-z0-9_]+$ ]] || err "--run-id 는 영문·숫자·_ 만: $RID"
+WORK="${WORK:-${TMPDIR:-/tmp}/opencode-graph/$RUN}"
+mkdir -p "$WORK/out" "$WORK/w" "$WORK/final" || err "작업 디렉터리를 만들 수 없음: $WORK"
+parse_spec; validate_spec
+declare -A COUNT=()
+MADE=(); FAILED=(); CALLS=0; TOKENS=0
+cleanup() { if [ "$KEEP" = 0 ] && [ ${#MADE[@]} -gt 0 ]; then local s; for s in "${MADE[@]}"; do "$T" kill "$s" >/dev/null 2>&1 || true; done; fi; }
+trap cleanup EXIT
+[ -x "$SW" ] || err "swarm.sh 가 없다: $SW"
+resolve_path() {  # 상대경로는 현재 디렉터리, 없으면 스펙 파일 옆
+  if [ -f "$1" ]; then printf '%s' "$1"; elif [ -f "$(dirname "$SPEC")/$1" ]; then printf '%s' "$(dirname "$SPEC")/$1"; else err "파일 없음: $1"; fi
+}
+if [ "$CMD" = run ]; then
+  [ -n "$MODELS" ] || MODELS="$("$T" model swarm 2>/dev/null || true)"
+  MODELS="${MODELS//$'\n'/ }"
+  [ -n "$MODELS" ] || err "model.config 의 SWARM_MODELS 이 비어 있다 — team.sh model all 로 확인 또는 --models a,b"
+fi
+item_get() {  # item_get <노드> <k> — map/reduce 출력은 out/, 소스(split/lines/file)는 items/
+  if [ -f "$WORK/out/$1/$2.txt" ]; then cat "$WORK/out/$1/$2.txt"; else cat "$WORK/items/$1/$2"; fi
+}
+
+i=0
+for i in "${!N_ID[@]}"; do
+  id="${N_ID[$i]}"; op="${N_OP[$i]}"; prompt="${N_PROMPT[$i]}"; opts="${N_OPT[$i]}"
+  read -r -a ins <<<"${N_IN[$i]}"
+  cap="$(node_opt "$opts" --cap "$CAP")"; nm="$(node_opt "$opts" --models "$MODELS")"; agent="$(node_opt "$opts" --agent "$AGENT")"
+  mkdir -p "$WORK/items/$id"
+  case "$op" in
+    split)
+      "$SW" split "$(resolve_path "${ins[0]}")" "${ins[1]}" "$WORK/src/$id" >/dev/null
+      n=0; for f in "$WORK/src/$id"/*; do n=$((n + 1)); cp "$f" "$WORK/items/$id/$n"; done; COUNT[$id]=$n ;;
+    lines)
+      n=0; while IFS= read -r l; do if ! blank "$l" && [[ "$l" != \#* ]]; then n=$((n + 1)); printf '%s\n' "$l" > "$WORK/items/$id/$n"; fi; done < "$(resolve_path "${ins[0]}")"
+      COUNT[$id]=$n ;;
+    file)
+      cp "$(resolve_path "${ins[0]}")" "$WORK/items/$id/1"; COUNT[$id]=1 ;;
+    map)
+      src="${ins[0]}"; rep="$(node_opt "$opts" --repeat 0)"
+      if [ "$rep" -gt 0 ]; then [ "${COUNT[$src]}" -eq 1 ] || err "$id: --repeat 는 항목 1개인 입력에만 쓸 수 있다(입력 $src: ${COUNT[$src]}개)"; total="$rep"
+      else total="${COUNT[$src]}"; fi
+      COUNT[$id]=$total
+      if [ "$CMD" = run ]; then
+        BK=(); BP=()
+        for ((k = 1; k <= total; k++)); do
+          item="$(item_get "$src" "$( [ "$rep" -gt 0 ] && echo 1 || echo "$k" )")"
+          if [ "$(printf '%s' "$item" | wc -c)" -gt 60000 ]; then err "$id #$k: 항목이 너무 큼(>60KB) — split 을 더 잘게"; fi
+          BK+=("$k"); BP+=("$(map_prompt "$prompt" "$k" "$total" "$item" "$cap")")
+        done
+        run_batch "$id" "$cap" "$nm" "$agent"
+      fi ;;
+    reduce)
+      group="$(node_opt "$opts" --group 0)"; M=0
+      for s in "${ins[@]}"; do M=$((M + ${COUNT[$s]})); done
+      [ "$M" -ge 1 ] || err "$id: 집계할 항목이 없다"
+      [ "$group" -gt 0 ] || group="$M"
+      total=$(( (M + group - 1) / group )); COUNT[$id]=$total
+      if [ "$CMD" = run ]; then
+        AL=(); AV=(); for s in "${ins[@]}"; do for ((k = 1; k <= ${COUNT[$s]}; k++)); do AL+=("$s #$k"); AV+=("$(item_get "$s" "$k" 2>/dev/null || echo "(입력 없음)")"); done; done
+        BK=(); BP=()
+        for ((g = 1; g <= total; g++)); do
+          RL=(); RV=(); for ((k = (g - 1) * group + 1; k <= g * group && k <= M; k++)); do RL+=("${AL[$((k - 1))]}"); RV+=("${AV[$((k - 1))]}"); done
+          if [ "$(printf '%s\n' "${RV[@]}" | wc -c)" -gt 60000 ]; then err "$id #$g: 집계 입력이 너무 큼(>60KB) — --group 으로 나누거나 앞 단계 --cap 을 줄여라"; fi
+          BK+=("$g"); BP+=("$(reduce_prompt "$prompt" "$cap")")
+        done
+        run_batch "$id" "$cap" "$nm" "$agent"
+      fi ;;
+  esac
+done
+
+if [ "$CMD" = plan ]; then
+  printf '%-10s %-7s %-22s %5s %7s  %s\n' "노드" "op" "입력" "항목" "워커" "비고"
+  sk="$(sinks)"
+  for i in "${!N_ID[@]}"; do
+    id="${N_ID[$i]}"; ins="${N_IN[$i]}"; [ "${N_OP[$i]}" = split ] || [ "${N_OP[$i]}" = lines ] || [ "${N_OP[$i]}" = file ] && ins="-"
+    note=""; case " $sk " in *" $id "*) note="← 최종(메인에 출력)";; esac
+    if [ -n "${N_OPT[$i]}" ]; then case "${N_OP[$i]}" in map|reduce) note="$note 옵션: ${N_OPT[$i]}";; esac; fi
+    printf '%-10s %-7s %-22s %5s %7s  %s\n' "$id" "${N_OP[$i]}" "$(printf '%s' "$ins" | cut -c1-22)" "${COUNT[$id]}" "$( [ "${N_OP[$i]}" = map ] || [ "${N_OP[$i]}" = reduce ] && echo "${COUNT[$id]}" || echo 0 )" "$note"
+  done
+  echo "plan: 노드 ${#N_ID[@]}개 · 워커 호출 합계 $(for i in "${!N_ID[@]}"; do case "${N_OP[$i]}" in map|reduce) echo "${COUNT[${N_ID[$i]}]}";; esac; done | awk '{s+=$1} END{print s+0}')회 · 스펙 $SPEC"
+  exit 0
+fi
+
+# 최종 출력: 어느 노드의 입력도 아닌 노드
+sk="$(sinks)"
+[ -n "$sk" ] || err "최종 노드가 없다(모든 노드가 다른 노드의 입력)"
+[ "$QUIET" = 0 ] && echo "== 그래프 $RUN 최종 출력 =="
+for id in $sk; do
+  { for ((k = 1; k <= ${COUNT[$id]}; k++)); do
+      if [ "${COUNT[$id]}" -gt 1 ]; then printf '### %s #%d\n' "$id" "$k"; fi
+      cat "$WORK/out/$id/$k.txt" 2>/dev/null || echo "(없음: 워커 실패)"
+    done; } > "$WORK/final/$id.txt"
+  if [ "$QUIET" = 0 ]; then printf '## %s (%s개)\n' "$id" "${COUNT[$id]}"; cat "$WORK/final/$id.txt"; fi
+done
+[ "$QUIET" = 1 ] && echo "최종 출력: $(for id in $sk; do printf '%s ' "$WORK/final/$id.txt"; done)"
+if [ ${#FAILED[@]} -gt 0 ]; then
+  echo "[graph.sh] 실패 ${#FAILED[@]}개:"; printf '  %s\n' "${FAILED[@]}" >&2; printf '  %s\n' "${FAILED[@]}"
+fi
+echo "---- 그래프 $RUN: 노드 ${#N_ID[@]}개 · 워커 ${CALLS}회 호출 · 토큰 ≈${TOKENS} · 실패 ${#FAILED[@]} · ${SECONDS}s · 작업 디렉터리 $WORK"
+[ ${#FAILED[@]} -eq 0 ]
