@@ -14,6 +14,7 @@ check(){ local name="$1" want="$2" got="$3"; [ "$got" = "$want" ] && ok "$name" 
 has()  { local name="$1" needle="$2" got="$3"; [[ "$got" == *"$needle"* ]] && ok "$name" || bad "$name" "expected to contain [$needle] got=[$(printf '%s' "$got" | head -c 200)]"; }
 cleanup() {
   [ $KEEP = 1 ] || for s in "${MADE[@]:-}"; do [ -n "$s" ] && [ "$s" != "${OPENCODE_SESSION_ID:-}" ] && "$T" kill "$s" >/dev/null 2>&1; done
+  [ $KEEP = 1 ] || rm -rf "${W:-/tmp/opencode-selftest}"
   echo "---- pass=$PASS fail=$FAIL"; [ $FAIL -eq 0 ]
 }
 trap cleanup EXIT
@@ -64,6 +65,10 @@ BRK=$(raw session.create -d '{"title":"broken","agent":"general","model":{"provi
 o=$("$T" say "$BRK" "hi" --timeout 60 2>&1); r=$?; [ $r -eq 1 ] && has "say: 고장 모델 → run failed" "run failed" "$o" || bad "say: 고장 모델 → run failed" "rc=$r out=[$o]"
 has "info: last run 실패 표시" "last run: failed" "$("$T" info "$BRK")"
 
+BC=$(raw session.create -d '{"parentID":"'"$A"'","title":"broken child","agent":"general","model":{"providerID":"nope","id":"nope"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])'); [ -n "$BC" ] && MADE+=("$BC")
+"$T" send "$BC" "hi" --id "msg_${TAG}_bc" >/dev/null 2>&1; sleep 2
+has "고장 모델 자식: info 에 failed" "last run: failed" "$("$T" info "$BC")"
+
 echo "== 전달 =="
 n0=$(idles "$A")
 for i in 1 2 3 4 5; do "$T" send "$A" "STEER_$i: remember the word S$i ." >/dev/null; done
@@ -91,7 +96,7 @@ o=$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 90); [[ "$o" != *SOLO_B_O
 # 병렬 say 는 보장 대상이 아님(한 실행에 합쳐져 모델이 일부 요청을 누락 — 실측). 각 호출이 에러 없이 끝나는지만 본다.
 for i in 1 2 3; do ( "$T" say "$A" "Reply exactly: P${i}_OK" --timeout 90 >"$W/ot_p$i" 2>&1; echo $? >"$W/rc_p$i" ) & done; wait
 for i in 1 2 3; do [ "$(cat "$W/rc_p$i")" = 0 ] && [ -s "$W/ot_p$i" ] && ok "병렬 say ×3: 호출 $i 정상 종료" || bad "병렬 say ×3: 호출 $i 정상 종료" "rc=$(cat "$W/rc_p$i") out=[$(head -c 120 "$W/ot_p$i")]"; done
-n=0; for i in 1 2 3; do grep -q "P${i}_OK" "$W"/ot_p* && n=$((n+1)); done; echo "NOTE  병렬 say: 토큰 $n/3 이 응답에 보임 (3 미만이면 모델이 일부 요청을 누락한 것 — 세션당 say 는 직렬로)"; rm -rf "$W"
+n=0; for i in 1 2 3; do grep -q "P${i}_OK" "$W"/ot_p* && n=$((n+1)); done; echo "NOTE  병렬 say: 토큰 $n/3 이 응답에 보임 (3 미만이면 모델이 일부 요청을 누락한 것 — 세션당 say 는 직렬로)"
 "$T" send "$A" 'Run shell (timeout 60000): sleep 40; echo DONE . Then reply FINISHED.' >/dev/null; sleep 3
 o=$("$T" say "$A" 'Reply exactly: LATE' --timeout 4 2>&1); r=$?; [ $r -eq 124 ] && has "say: 실행 중 타임아웃 → exit 124" "아직 실행 중" "$o" || bad "say: 실행 중 타임아웃 → exit 124" "rc=$r out=[$o]"
 o=$("$T" wait "$A" --timeout 2 2>/dev/null); r=$?; [ $r -eq 124 ] && check "wait: 타임아웃 시 running 출력" "running" "$o" || bad "wait: 타임아웃 시 running 출력" "rc=$r out=[$o]"
@@ -100,6 +105,26 @@ check "interrupt 후 대기 steer 는 inbox 에 남음" "1" "$("$T" inbox "$A" |
 for m in $("$T" inbox "$A" | awk '{print $1}'); do "$T" cancel "$A" "$m" >/dev/null; done
 has "info: last run interrupted" "last run: interrupted" "$("$T" info "$A")"
 has "read: 마지막 실행 상태 표시" "[last run: interrupted]" "$("$T" read "$A")"
+
+echo "== 스웜 (swarm.sh) =="
+SW="$(dirname "$T")/swarm.sh"; ST="st${TAG}"
+has "swarm models: 프리셋 deepseek" "vibe-proxy/deepseek-v4-1-flash-1017" "$("$SW" models)"
+has "swarm models: 프리셋 glm-flash" "vibe-proxy/zai-glm-5-3-flash" "$("$SW" models)"
+fails "swarm spawn: 없는 chunks 파일" $SW spawn /nonexistent/chunks.txt --tag x
+fails "swarm spawn: 잘못된 tag" $SW spawn "$W/chunks.txt" --tag "bad tag!"
+fails "swarm spawn: 없는 모델" $SW spawn "$W/chunks.txt" --models nope/nope --parent "$A" --tag "$ST"
+printf '# 주석\nec\ho :: run: echo OK . Then reply exactly W1_OK\ndate :: run: sleep 5 ; date . Then reply exactly W2_OK\n\n' > "$W/chunks.txt"
+fails "swarm spawn: 세션 밖 + --parent 없음" env -u OPENCODE_SESSION_ID "$SW" spawn "$W/chunks.txt" --tag "$ST"
+mk "swarmroot" "ses_${TAG}_root" >/dev/null; RT="$LAST"
+check "swarm dry-run: 프롬프트 2개만 출력" "2" "$("$SW" spawn "$W/chunks.txt" --dry-run --tag dry --parent "$RT" | grep -c '^---')"
+check "swarm dry-run: 세션 안 생김" "0" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
+o=$("$SW" spawn "$W/chunks.txt" --tag "$ST" --parent "$RT" --cap 3 2>/dev/null); has "swarm spawn: 결정적 id #1" "ses_swarm_${ST}_1" "$o"; has "swarm spawn: 결정적 id #2" "ses_swarm_${ST}_2" "$o"
+check "swarm spawn: 모델 라운드로빈(2개 상이)" "2" "$(printf '%s\n' "$o" | awk '{print $3}' | sort -u | wc -l | tr -d ' ')"
+has "swarm status: 직후엔 running" "running" "$("$SW" status "$ST" --parent "$RT")"
+"$T" wait "ses_swarm_${ST}_1" --timeout 90 >/dev/null; "$T" wait "ses_swarm_${ST}_2" --timeout 90 >/dev/null
+o=$("$SW" status "$ST" --parent "$RT"); has "swarm status: 완료 후 idle" "idle" "$o"; has "swarm status: 마지막 실행 succeeded" "succeeded" "$o"
+has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${ST}_1")"
+"$SW" spawn "$W/chunks.txt" --tag "$ST" --parent "$RT" --cap 3 >/dev/null 2>&1; check "swarm 재실행(같은 tag): 자식 수 불변" "2" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
 
 echo "== 목록 · 검색 · 기타 =="
 mk "$TAG searchme" "ses_${TAG}_s"; SR=$LAST

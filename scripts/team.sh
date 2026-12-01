@@ -30,10 +30,11 @@ EOF
 # 에러 출력 + exit 1. 메시지가 비면(업스트림 에러가 이미 출력된 경우) 조용히 종료.
 err() { [ -n "${1:-}" ] && echo "[team.sh] $*" >&2; exit 1; }
 
-# opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout.
+# opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout. TEAM_TIMEOUT(기본 30s) 초과 시 중단.
 api() {
   local out rc=0
-  out="$(opencode api "$@" 2>&1)" || rc=$?
+  out="$(timeout "${TEAM_TIMEOUT:-30}" opencode api "$@" 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || err "opencode api ${1:-} 응답 없음(${TEAM_TIMEOUT:-30}s) — 세션 상태를 team.sh info 로 확인"
   if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -q '^HTTP [0-9]'; then
     err "opencode api ${1:-} 실패: $(printf '%s\n' "$out" | tr '\n' ' ' | cut -c1-240)"
   fi

@@ -154,6 +154,21 @@ B 에게 팔로업: "subagent 도구로 손자를 띄워라, 안 되면 API 로"
 | 아카이브 세션(`opencode run --archived`)에 `say` | 동작(자동 아카이브 해제) |
 | `say` 경쟁(전송 직후 `wait` 가 시작 전 반환?) | 15회 연속 + 배터리 4회 × ~13회 호출에서 **미관찰**. 보장은 아니라 `say` 는 "텍스트 없음"을 별도 코드로 구분 |
 
+## E12. cheap-agent-swarm ↔ opencode-team 괴리 측정 (병합 전 검증)
+
+두 스킬이 같은 행동을 다르게 서술한 항목을 실행해 정리했다 (수치는 `references/swarm-notes.md` 의 2026-12-01 괴리 측정).
+
+| 항목 | 스웜 설명 | 팀 설명 | 실측 → 병합 결과 |
+|---|---|---|---|
+| 발사 | "여러 블록 = 직렬화, 스웜 의미 없음" | API 루프로 n개 | 시작만 0.54초/개 밀림, 실행은 병렬. "한 블록" 유지하되 이유를 "오케스트레이터 턴 낭비"로 교정 |
+| 모델 지정 | `subagent` 에 `model` | "부모 상속, 저가는 API 경로" | **팀이 틀림** — `subagent` 의 `model` 이 반영됨. §3 수정 |
+| 실패 워커 | "도착하지 않거나 실패한 워커는 재스폰" | `state`: completed/cancelled | `state="error"` + "Model unavailable" 통보 추가. `status` 의 `failed` 와 대응. 1회는 prompt 가 180초+ 정체 → `team.sh` API 타임아웃 |
+| 재스폰 | 새 컨텍스트로 다시 | 같은 id 는 컨텍스트 유지(멱등) | 구분 명시: 일시 오류=재전송, 오염=새 id 재스폰 |
+| poll 금지 | "절대 sleep/poll 금지" | `wait`/`read` 제공 | 충돌 없음 — 자식 결과는 자동 도착, `wait` 는 루트/`say` 용. `status` 로 미완료 확인 |
+| 중간 보고 후 idle 워커 | sessionID 후속 콜 | 팔로업 = 새 라운드 | 같은 메커니즘. "재스폰 금지 + 추가 작업 금지 명시 + 실행 중인지 확인" 추가 |
+| 비용 레버 | "프롬프트 길이가 최대 레버" | "깨울 때마다 전체 컨텍스트" | 워커 1회 ≈38K 입력(32K 고정) — **팀이 맞음**. 레버 = 워커 수 × 호출 횟수 |
+| 모델 후보 | `opencode models \| grep vibe-proxy` | `--model` 검증 | `grep flash` 는 유료 provider 14개를 섞는다 → `swarm.sh` 기본값 프리셋 2개로 제한 |
+
 ## team.sh 를 만들면서 잡은 버그 (다시 만들 때 참고)
 
 1. `timeout "$to" api …` → `api` 는 셸 함수라 `timeout` 이 못 찾음. `timeout "$to" opencode api …`.

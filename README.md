@@ -1,8 +1,10 @@
 # opencode-team
 
 OpenCode 멀티세션·서브에이전트 팀 운용 스킬 — **다른 세션에 메시지 보내기, 세션 생성,
-서브에이전트가 다른 서브에이전트에게 보내기** 를 직접 실험해서 확인한 동작만 담았다.
-OpenCode v2.4.3 / 2026-12-01 실측.
+서브에이전트가 다른 서브에이전트에게 보내기**, 그리고 **저가 모델 병렬 스웜** 까지.
+직접 실험해서 확인한 동작만 담았다. OpenCode v2.4.3 / 2026-12-01 실측.
+(`cheap-agent-swarm` 스킬을 2026-12-01 에 흡수 — 두 스킬의 서술 괴리를 측정해 맞춘 기록은
+`references/experiments.md` E12.)
 
 ## 핵심 (30초)
 
@@ -14,6 +16,9 @@ $T say   $W "질문"                             # 전송 + 완료 대기 + 응�
 $T new "자식" --parent $OPENCODE_SESSION_ID    # 자식 = 끝날 때마다 내게 자동 보고
 # 서브에이전트가 다른 서브에이전트에게:
 $T whoami && $T siblings && $T send ses_형제 "[from 나] 메시지"
+# 저가 모델 병렬 스웜 (chunks.txt 한 줄 = "제목 :: 담당"):
+$(dirname $T)/swarm.sh spawn chunks.txt --background "한 줄"   # N개 발사, 끝나면 자동 보고
+$(dirname $T)/swarm.sh status <tag>                            # 워커별 running/idle/failed
 ```
 
 | 통로 | 언제 |
@@ -49,11 +54,13 @@ OpenCode 에서 clone 후에도 스킬이 안 보이면 스킬 노출 정책(`sk
 ## 구성
 
 ```
-SKILL.md                    개념·통로·방법·레시피·함정 (본문)
+SKILL.md                    개념·통로·방법·레시피(스웜 포함)·함정 (본문)
 scripts/team.sh             헬퍼 CLI (new/send/say/notify/wait/read/inbox/ls/siblings/…)
-scripts/selftest.sh         회귀 테스트 — 65개 검사, 1~2분, 저가 모델 ~13회 호출
+scripts/swarm.sh            저가 모델 병렬 발사 — models / spawn / status
+scripts/selftest.sh         회귀 테스트 — 82개 검사, 2~3분, 저가 모델 호출 ~20회
 references/api.md           opencode api 치트시트 (검증된 요청/응답 형태)
 references/experiments.md   실험 기록 (무엇을 했고 무엇을 봤나)
+references/swarm-notes.md   스웜 실측 기록·비용 레버 (스웜 돌릴 때마다 여기에 누적)
 CHANGELOG.md                버전별 변경
 ```
 
