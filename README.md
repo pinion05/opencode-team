@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/badge/version-1.1.4-181717?style=flat-square" alt="version"></a>
+  <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/github/v/tag/pinion05/opencode-team?style=flat-square" alt="version"></a>
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
   <img src="https://img.shields.io/badge/selftest-95%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
