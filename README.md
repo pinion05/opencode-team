@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/github/v/tag/pinion05/opencode-team?style=flat-square" alt="version"></a>
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
-  <img src="https://img.shields.io/badge/selftest-102%20checks-2ea44f?style=flat-square" alt="selftest">
+  <img src="https://img.shields.io/badge/selftest-186%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
   <br/>
   <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
@@ -41,7 +41,7 @@
 - A의 결과를 B에게 넘기려면 **사람이 복사-붙여넣기**를 한다. 에이전트 수만큼 반복.
 - 서브에이전트끼리 서로 통신하게 만들고 싶다. **불가능** - 부모→자식 한 방향뿐이다.
 - "스웜으로 뿌려서 조사해줘"는 그때그때 결과가 다르다. 이름에 `flash`가 들어간 모델을 골랐다가 **유료 provider**를 치고 요금 폭탄.
-- 스웜 한 번에 토큰이 왜 이렇게 나오지? - 워커 한 번에 **고정 컨텍스트 32K**가 들어간다는 걸 아무도 알려주지 않았다.
+- 스웜 한 번에 토큰이 왜 이렇게 나오지? - 워커의 모델 호출 한 번마다 **고정 컨텍스트 ≈10K**가 들어간다는 걸 아무도 알려주지 않았다.
 
 이유는 하나다. **OpenCode 에는 세션 메시징 도구가 없다.** 할 수 있는 API는 다 있는데, 아무도 정리해두지 않았을 뿐.
 
@@ -50,7 +50,7 @@
 | 실행 중인 워커에 방향 수정 | 기다리거나 재실행 | `send` 한 줄 - 현재 도구 호출 끝난 직후 반영 |
 | A 결과 → B 로 전달 | 사람이 복사-붙여넣기 | `send` - B 는 맥락 유지한 채 이어감 |
 | 서브에이전트 → 형제 | 불가능 | `whoami → siblings → send` |
-| 저가 모델 병렬 스웜 | 매번 다른 프롬프트, 유료 혼입 | `swarm.sh spawn` - 프리셋 2종 혼합, 결정적 id |
+| 저가 모델 병렬 스웜 | 매번 다른 프롬프트, 유료 혼입, 하나 느려도 전체 중단 | `swarm.sh spawn` - 프리셋 2종 혼합, 결정적 id, 실패 격리 |
 | 비용·동작 근거 | 감 | 실험 번호가 달린 측정값 |
 
 ## 02 · 무엇이 달라지는가
@@ -73,12 +73,14 @@ $T say   "$W" "지금 진행률?"                          # 전송 + 완료 대
 $T whoami && $T siblings && $T send ses_형제 "[from 나] 3번 파일 문제 있음"
 ```
 
-**저가 모델 병렬 스웜은** 두 줄 - `chunks.txt` 한 줄이 워커 하나:
+**저가 모델 병렬 스웜은** 네 줄 - `chunks.txt` 한 줄이 워커 하나, 긴 문서는 파일 하나가 워커 하나:
 
 ```bash
 S=~/.agents/skills/opencode-team/scripts/swarm.sh
-$S spawn chunks.txt --background "한 줄"   # N개 발사, 끝나면 각자 내게 자동 보고
-$S status <tag>                            # 워커별 running / idle / failed
+$S spawn chunks.txt --background "한 줄"   # N개 발사(하나 실패해도 나머지는 감), 끝나면 각자 내게 자동 보고
+$S status <tag>                            # 워커별 상태 · 미투입/없음 집계
+$S split 문서.md 10 chunks/                # 긴 문서 N 등분(빈 줄 경계)
+$S spawn --chunk-dir chunks --task "5줄 요약"   # 파일 1개 = 워커 1개, 바로 투입 → 메인으로 팬인
 ```
 
 그리고 이게 끝나면: 워커가 **끝날 때마다 부모에게 자동 보고**한다. 폴링은 없다. A 결과를 B에게 넘기는 것도 `send` 한 줄이고, 형제에게 보내면 응답은 그 형제의 부모로 돌아온다. 누가 답을 받는지는 설계 단계에서 정하면 된다.
@@ -95,14 +97,14 @@ $S status <tag>                            # 워커별 running / idle / failed
 
 **블라인드 테스트.** 스킬 §6만 읽은 서브에이전트가, 지시 없이, 형제를 찾아 메시지를 보냈고 수신자의 보고가 부모에게 돌아왔다. 왕복이 성립한다.
 
-**102개 회귀 검사.** 모델 호출 없이 수 초에 돌아가는 48개가 기본이고, `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
+**186개 회귀 검사.** 모델 호출 없이 약 20초에 돌아가는 131개가 기본이고, `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
 
 **자주 틀리는 것들 - 미리 알려준다:**
 
 | 틀리기 쉬운 것 | 실측 |
 |---|---|
 | 같은 세션에 `say`/steer 동시 발사 | 한 실행에 합쳐져 모델이 일부 요청을 누락 (3개 병렬 4회 중 1회) |
-| 프롬프트를 줄여 비용 절감 | 워커 1회 고정 입력 ≈ 38K. 레버는 **워커 수 × 호출 횟수** |
+| 프롬프트를 줄여 비용 절감 | 모델 호출 1회에 고정 입력 ≈ 10K(도구 호출 4회면 ≈38K). 레버는 **워커 수 × 호출 횟수** |
 | `opencode models \| grep flash` | 유료 provider 14개 혼입 |
 | 전송 후 바로 읽기 | 전송은 즉시 반환. 기다리는 건 `wait` 또는 background-result |
 | API 로 만든 자식 | 부모의 모델·권한을 **상속하지 않는다** - 지정 필수 |
@@ -138,7 +140,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 
 | | 언제 | 핵심 |
 |---|---|---|
-| **A. 병렬 스웜** | 독립 청크 5~20개 | 저가 모델 2종 혼합, 한 블록 발사 또는 `swarm.sh spawn`, `status` 의 `failed` 는 재스폰 |
+| **A. 병렬 스웜** | 독립 청크 5~20개 | 저가 모델 2종 혼합, `swarm.sh spawn`(실패 격리·재실행은 빠진 것만) 또는 `split` + `--chunk-dir`, `status` 의 `failed` 는 재스폰 |
 | **B. 질의응답** | 실행 중인 워커에게 바로 | `say` - 현재 도구 호출 끝난 직후 답하고 원래 작업 계속 |
 | **C. 핸드오프** | A 끝 → B 로 | A 결과를 요약해 `send` |
 | **D. 브로드캐스트** | 전원 공지 | `notify` - 깨어난 수만큼 토큰 든다 |
@@ -152,8 +154,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 |---|---|
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / ls / whoami / siblings / jobs / stop / kill` |
-| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / spawn / status` |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) | 회귀 - 기본 48검사(모델 호출 0, 수 초) · `--full` 102검사(기본 모델은 `model.config`) / 유닛 7 |
+| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir` 인라인 청크 |
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) · [`selftest_swarm.py`](scripts/selftest_swarm.py) | 회귀 - 기본 131검사(모델 호출 0, 약 20초) · `--full` 186검사(기본 모델은 `model.config`) / 유닛 7 + 스웜 66(가짜 서버) |
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
 | [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점) |
 
@@ -164,8 +166,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 **검증** - OpenCode 를 올린 뒤 동작이 이상하면:
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 48개, 수 초
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(102개), 기본 모델은 model.config 의 SELFTEST_MODEL
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 131개, 약 20초
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(186개), 기본 모델은 model.config 의 SELFTEST_MODEL
 SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
 ```
 

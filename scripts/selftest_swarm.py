@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""selftest_swarm.py — swarm.sh 오케스트레이션(발사·실패 격리·재실행·status·split·--chunk-dir)과 team.sh send 재시도를
+가짜 opencode 바이너리(상태 파일 1개)로 검증한다. 서버·모델 호출 없음.
+usage: python3 scripts/selftest_swarm.py <스킬 폴더>   → PASS/FAIL 줄 출력, 실패 시 exit 1
+"""
+import json, os, pathlib, shutil, subprocess, sys, tempfile
+
+skill = pathlib.Path(sys.argv[1]).resolve()
+T, SW = skill / "scripts" / "team.sh", skill / "scripts" / "swarm.sh"
+work = pathlib.Path(tempfile.mkdtemp(prefix="opencode-selftest-swarm-"))
+state, fake = work / "state.json", work / "opencode"
+
+# 가짜 opencode: session.* 몇 개를 상태 파일로 흉내낸다. FAKE_FAIL_SEND / FAKE_FAIL_CREATE / FAKE_HANG_SEND 에 걸린 세션은 실패·무응답.
+FAKE = r'''#!/usr/bin/env python3
+import json, os, sys, time
+S = os.environ["FAKE_STATE"]
+def load():
+    return json.load(open(S)) if os.path.exists(S) else {"sessions": {}, "prompts": [], "calls": []}
+def save(s):
+    json.dump(s, open(S, "w"))
+s = load(); a = sys.argv[1:]
+s["calls"].append(" ".join(a)); save(s)
+if a[0] == "models":
+    print("p/m1\np/m2"); sys.exit(0)
+if a[0] != "api":
+    print("HTTP 400 unknown command"); sys.exit(1)
+op = a[1]; params = {}; body = None; i = 2
+while i < len(a):
+    if a[i] == "--param":
+        k, _, v = a[i + 1].partition("="); params[k] = v; i += 2
+    elif a[i] == "-d":
+        body = json.loads(a[i + 1]); i += 2
+    else:
+        i += 1
+sess = s["sessions"]; env = os.environ
+hit = lambda k, sid: sid in env.get(k, "").split(",")
+if op == "model.list":
+    out = {"data": [{"providerID": "p", "id": "m1"}, {"providerID": "p", "id": "m2"}]}
+elif op == "agent.list":
+    out = {"data": [{"id": "general"}, {"id": "explore"}]}
+elif op == "session.create":
+    sid = body.get("id") or "ses_%d" % (len(sess) + 1)
+    if sid in sess:   # 진짜 서버처럼 멱등 — 이미 있으면 그대로 반환(메시지도 그대로)
+        save(s); print(json.dumps({"data": {"id": sid}})); sys.exit(0)
+    if hit("FAKE_FAIL_CREATE", sid):
+        print("HTTP 500 create boom"); sys.exit(1)
+    sess[sid] = {"id": sid, "title": body.get("title"), "parentID": body.get("parentID"), "agent": body.get("agent"),
+                 "model": body.get("model"), "time": {"created": 1, "updated": 1}, "tokens": {}, "msgs": []}
+    out = {"data": {"id": sid}}
+elif op == "session.prompt":
+    sid = params["sessionID"]
+    if hit("FAKE_FAIL_SEND", sid):
+        print("HTTP 400 prompt boom"); sys.exit(1)
+    if hit("FAKE_HANG_SEND", sid):
+        time.sleep(30)
+    mid = body.get("id") or "msg_%d" % len(sess[sid]["msgs"])
+    sess[sid]["msgs"].append({"id": mid, "type": "user", "text": body.get("text"), "time": {"created": len(sess[sid]["msgs"]) + 1}})
+    s["prompts"].append([sid, body.get("text") or ""])
+    out = {"data": {"id": mid, "delivery": "queue" if body.get("delivery") == "queue" else "steer"}}
+elif op == "session.message.list":
+    ms = sess[params["sessionID"]]["msgs"]
+    if params.get("type"):
+        ms = [m for m in ms if m["type"] == params["type"]]
+    out = {"data": ms[-int(params.get("limit", "50")):][::-1]}
+elif op == "session.list":
+    pid = params.get("parentID"); pid = None if pid in (None, "null") else pid
+    xs = [x for x in sess.values() if x.get("parentID") == pid]
+    if params.get("search"):
+        xs = [x for x in xs if params["search"] in (x.get("title") or "")]
+    out = {"data": xs}
+elif op == "session.get":
+    out = {"data": sess[params["sessionID"]]}
+else:
+    print("HTTP 400 unknown op " + op); sys.exit(1)
+save(s); print(json.dumps(out))
+'''
+fake.write_text(FAKE); fake.chmod(0o755)
+
+
+def st():
+    return json.loads(state.read_text()) if state.exists() else {"sessions": {}, "prompts": [], "calls": []}
+
+
+def run(cmd, **env):
+    e = dict(os.environ, OC_BIN=str(fake), FAKE_STATE=str(state), **env)
+    r = subprocess.run(cmd, env=e, capture_output=True, text=True, timeout=120)
+    return r.returncode, r.stdout, r.stderr
+
+
+res = []
+
+
+def check(name, got, want):
+    ok = got == want; res.append(ok)
+    print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else " — want=%r got=%r" % (want, got)))
+
+
+def has(name, needle, got):
+    ok = needle in got; res.append(ok)
+    print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else " — %r not in %r" % (needle, got[:300])))
+
+
+def prompts(prefix):
+    return [p for p in st()["prompts"] if p[0].startswith(prefix)]
+
+
+def calls(sid):
+    return [c for c in st()["calls"] if c.startswith("api session.prompt --param sessionID=%s " % sid)]
+
+
+chunks = work / "chunks.txt"; chunks.write_text("# 주석\nA :: do alpha\n\nB :: do beta\nC :: do gamma\n")
+base = [str(SW), "spawn", str(chunks), "--models", "p/m1,p/m2", "--parent", "ses_root"]
+
+# 1) 정상 발사: 결정적 id · 모델 라운드로빈 · 프롬프트 구성
+rc, out, err = run(base + ["--tag", "t1", "--background", "배경 한 줄", "--cap", "5"])
+check("spawn: exit 0", rc, 0)
+has("spawn: 행 출력에 결정적 id", "ses_swarm_t1_1", out); has("spawn: #3 도 출력", "ses_swarm_t1_3", out)
+s = st()
+check("spawn: 지정한 부모로 3개 생성", sorted(x["parentID"] for x in s["sessions"].values()), ["ses_root"] * 3)
+check("spawn: 모델 라운드로빈", [s["sessions"]["ses_swarm_t1_%d" % i]["model"]["id"] for i in (1, 2, 3)], ["m1", "m2", "m1"])
+check("spawn: 투입 3건(빈 줄·주석 제외)", len(prompts("ses_swarm_t1_")), 3)
+p1 = prompts("ses_swarm_t1_")[0][1]
+has("spawn: 프롬프트 = 담당", "담당: A — do alpha", p1); has("spawn: 프롬프트 = 배경", "배경: 배경 한 줄", p1); has("spawn: 프롬프트 = 출력 캡", "5줄 이내", p1)
+has("spawn: 요약 줄", "발사 3/3", err)
+check("spawn: msg id 결정적", any("msg_swarm_t1_2" in c for c in calls("ses_swarm_t1_2")), True)
+
+# 2) 실패 격리: #2 의 send 만 실패 → #1·#3 은 발사, exit 1, 요약에 사유
+rc, out, err = run(base + ["--tag", "t2"], FAKE_FAIL_SEND="ses_swarm_t2_2")
+check("격리: 실패가 있으면 exit 1", rc, 1)
+has("격리: #1 발사", "ses_swarm_t2_1", out); has("격리: #3 도 발사", "ses_swarm_t2_3", out)
+check("격리: #2 는 발사 행 없음", "ses_swarm_t2_2" in out, False)
+has("격리: 요약 발사 2/3", "발사 2/3", err); has("격리: 실패 목록에 #2 사유", "#2 투입:", err)
+check("격리: 세션은 3개 다 생성(재실행 때 바로 투입)", len([k for k in st()["sessions"] if k.startswith("ses_swarm_t2_")]), 3)
+check("격리: 투입은 #1·#3", sorted(p[0] for p in prompts("ses_swarm_t2_")), ["ses_swarm_t2_1", "ses_swarm_t2_3"])
+
+# 3) 같은 tag 재실행: 빠진 #2 만 채우고 이미 투입된 #1·#3 은 깨우지 않는다
+rc, out, err = run(base + ["--tag", "t2"])
+check("재실행: exit 0", rc, 0)
+has("재실행: 이미 투입 표시", "이미 투입", out)
+check("재실행: #1·#3 재투입 없음(각 1회씩만)", len(prompts("ses_swarm_t2_1")) + len(prompts("ses_swarm_t2_3")), 2)
+check("재실행: #2 채워짐", len(prompts("ses_swarm_t2_2")), 1)
+has("재실행: 요약에 생략 수", "생략 2", err)
+check("재실행: 세션 수 불변(6)", len(st()["sessions"]), 6)
+check("재실행: 다른 tag(t1) 는 그대로", len(prompts("ses_swarm_t1_")), 3)
+
+# 4) 생성 실패 격리: #2 의 new 만 실패
+rc, out, err = run(base + ["--tag", "t3"], FAKE_FAIL_CREATE="ses_swarm_t3_2")
+check("생성 실패: exit 1", rc, 1); has("생성 실패: 사유에 #2 생성", "#2 생성:", err)
+check("생성 실패: #2 세션 없음", "ses_swarm_t3_2" in st()["sessions"], False)
+check("생성 실패: #1·#3 은 발사", sorted(p[0] for p in prompts("ses_swarm_t3_")), ["ses_swarm_t3_1", "ses_swarm_t3_3"])
+
+# 5) status: 미투입(send 실패) · 없음(생성 실패) 감지, 번호순
+run(base + ["--tag", "t4"], FAKE_FAIL_SEND="ses_swarm_t4_2")
+rc, out, err = run([str(SW), "status", "t4", "--parent", "ses_root"])
+check("status: exit 0", rc, 0)
+lines = {l.split()[0]: l for l in out.splitlines() if l.startswith("ses_")}
+has("status: #2 줄에 미투입", "미투입", lines["ses_swarm_t4_2"])
+check("status: #1 줄엔 미투입 없음", "미투입" in lines["ses_swarm_t4_1"], False)
+has("status: 요약 줄에 미투입 1", "미투입 1", out)
+check("status: 번호순 정렬", [l.split()[0] for l in out.splitlines() if l.startswith("ses_")], ["ses_swarm_t4_%d" % i for i in (1, 2, 3)])
+rc, out, err = run([str(SW), "status", "t3", "--parent", "ses_root"])
+has("status: 없음(생성 실패) 감지", "없음(생성 실패) #2", out)
+
+# 6) --chunk-dir: 파일 1개 = 워커 1개, 본문 인라인, 빈 파일·숨김 파일 제외
+d = work / "chunks"; d.mkdir()
+(d / "chunk_01.txt").write_text("첫째 내용\n둘째 줄\n"); (d / "chunk_02.txt").write_text("둘째 내용\n"); (d / "chunk_03.txt").write_text("")
+(d / ".hidden").write_text("숨김\n")
+rc, out, err = run([str(SW), "spawn", "--chunk-dir", str(d), "--task", "3줄 요약", "--models", "p/m1", "--parent", "ses_root", "--tag", "c1"])
+check("chunk-dir: exit 0", rc, 0)
+ps = prompts("ses_swarm_c1_")
+check("chunk-dir: 워커 2개(빈 파일·숨김 파일 제외)", [p[0] for p in ps], ["ses_swarm_c1_1", "ses_swarm_c1_2"])
+has("chunk-dir: 본문 인라인", "첫째 내용\n둘째 줄", ps[0][1]); has("chunk-dir: 담당 줄", "담당: chunks 조각 2/2 — 3줄 요약", ps[1][1])
+has("chunk-dir: 증거 = 원문 인용", "원문 구절 1개를 인용부호로", ps[1][1])
+check("chunk-dir: 제목", st()["sessions"]["ses_swarm_c1_2"]["title"], "[c1] #2 chunks (chunk_02.txt)")
+has("chunk-dir: 빈 파일 경고", "빈 파일", err)
+n0 = len(st()["sessions"])
+rc, out, err = run([str(SW), "spawn", "--chunk-dir", str(d), "--task", "요약", "--models", "p/m1", "--parent", "ses_root", "--tag", "dry", "--dry-run"])
+check("dry-run: 세션 안 생김", len(st()["sessions"]) - n0, 0); check("dry-run: exit 0", rc, 0); has("dry-run: 본문 출력", "둘째 내용", out)
+
+# 7) 사용 오류: exit 1, 세션 변화 없음
+n0 = len(st()["sessions"])
+for name, cmd in [("chunk-dir: --task 없음", ["spawn", "--chunk-dir", str(d), "--models", "p/m1", "--parent", "ses_root", "--tag", "e1"]),
+                  ("chunk-dir: chunks 파일과 병용 금지", ["spawn", str(chunks), "--chunk-dir", str(d), "--task", "x", "--models", "p/m1", "--parent", "ses_root", "--tag", "e2"]),
+                  ("chunk-dir: 없는 디렉터리", ["spawn", "--chunk-dir", "/nonexistent", "--task", "x", "--models", "p/m1", "--parent", "ses_root", "--tag", "e3"]),
+                  ("spawn: 잘못된 tag", ["spawn", str(chunks), "--models", "p/m1", "--parent", "ses_root", "--tag", "bad tag!"]),
+                  ("spawn: 세션 밖 + --parent 없음", ["spawn", str(chunks), "--models", "p/m1", "--tag", "e5"]),
+                  ("split: N=0", ["split", str(chunks), "0", str(work / "s0")]),
+                  ("split: 없는 파일", ["split", "/nonexistent", "3", str(work / "s1")])]:
+    rc, out, err = run([str(SW)] + cmd, **({"OPENCODE_SESSION_ID": ""} if "--parent" not in cmd else {}))
+    check("오류: " + name, rc, 1)
+check("오류 경로에서 세션 안 생김", len(st()["sessions"]) - n0, 0)
+
+# 8) split: 빈 줄 경계 우선, 내용 유실 없음, 문단 단위
+src = work / "doc.md"
+lines = [("" if (i % 10 == 0 and i < 100) else "line %02d" % i) for i in range(1, 101)]
+src.write_text("\n".join(lines) + "\n")
+rc, out, err = run([str(SW), "split", str(src), "10", str(work / "out")])
+check("split: exit 0", rc, 0)
+files = sorted((work / "out").glob("chunk_*.txt"))
+check("split: 10개 파일", len(files), 10)
+check("split: 경계는 빈 줄(9줄×9 + 10줄)", [len(f.read_text().splitlines()) for f in files], [9] * 9 + [10])
+check("split: 비어 있지 않은 줄 전부 보존·순서 유지", [l for f in files for l in f.read_text().splitlines()], [l for l in lines if l])
+src3 = work / "doc3.md"
+src3.write_text("\n\n".join("\n".join("para%d line %d" % (p, i) for i in range(1, 11)) for p in (1, 2, 3)) + "\n")
+run([str(SW), "split", str(src3), "3", str(work / "out3")])
+f3 = sorted((work / "out3").glob("chunk_*.txt"))
+check("split: 문단 3개 → 문단 단위로 3등분", [f.read_text().splitlines()[0][:5] for f in f3], ["para1", "para2", "para3"])
+
+# 9) team.sh send: 30s 무응답은 --id 가 있을 때만 1회 재시도(같은 msg id = 중복 없음). 즉시 에러는 재시도 안 함.
+sid = "ses_swarm_t1_1"; n0 = len(calls(sid))
+rc, out, err = run([str(T), "send", sid, "x", "--id", "msg_r1"], FAKE_HANG_SEND=sid, TEAM_TIMEOUT="0.5")
+check("send 재시도: 끝내 실패 시 exit 1", rc, 1)
+check("send 재시도: --id 있으면 2회 호출", len(calls(sid)) - n0, 2)
+n0 = len(calls(sid)); run([str(T), "send", sid, "x"], FAKE_HANG_SEND=sid, TEAM_TIMEOUT="0.5")
+check("send 재시도: --id 없으면 1회만(중복 위험)", len(calls(sid)) - n0, 1)
+n0 = len(calls(sid)); run([str(T), "send", sid, "x", "--id", "msg_r2"], FAKE_HANG_SEND=sid, TEAM_TIMEOUT="0.5", TEAM_SEND_RETRY="0")
+check("send 재시도: TEAM_SEND_RETRY=0 이면 끔", len(calls(sid)) - n0, 1)
+n0 = len(calls(sid)); rc, out, err = run([str(T), "send", sid, "x", "--id", "msg_r3"], FAKE_FAIL_SEND=sid)
+check("send 재시도: 즉시 에러는 재시도 안 함", len(calls(sid)) - n0, 1); check("send 재시도: 즉시 에러 exit 1", rc, 1)
+rc, out, err = run([str(T), "send", sid, "ok", "--id", "msg_ok"])
+check("send: 정상 투입은 그대로 성공", (rc, out.strip()), (0, "msg_ok steer"))
+
+shutil.rmtree(work, ignore_errors=True)
+fails = res.count(False)
+print("---- swarm unit: pass=%d fail=%d" % (len(res) - fails, fails))
+sys.exit(1 if fails else 0)

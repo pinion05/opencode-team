@@ -41,6 +41,11 @@ unit_out="$(python3 "$(dirname "$T")/selftest_unit.py" "$T")"
 printf '%s\n' "$unit_out"
 PASS=$((PASS + $(printf '%s\n' "$unit_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$unit_out" | grep -c '^FAIL')))
 
+echo "== 유닛: swarm 오케스트레이션 · send 재시도 (가짜 서버, 모델 호출 없음) =="
+swarm_out="$(python3 "$(dirname "$T")/selftest_swarm.py" "$(cd "$(dirname "$0")/.." && pwd)")"
+printf '%s\n' "$swarm_out" | grep -v '^----'
+PASS=$((PASS + $(printf '%s\n' "$swarm_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$swarm_out" | grep -c '^FAIL')))
+
 echo "== model.config (team.sh model) =="
 check "model: test 지정됨" "1" "$([ -n "$("$T" model test 2>/dev/null)" ] && echo 1 || echo 0)"
 n=0; for m in $("$T" model swarm 2>/dev/null); do n=$((n+1)); done
@@ -93,6 +98,27 @@ v=$(raw session.get --param "sessionID=$NP" | jget 'd["data"].get("permissions")
 PP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api perms","agent":"general","permissions":[{"action":"browser","resource":"*","effect":"allow"}]}' | jget 'd["data"]["id"]'); [ -n "$PP" ] && MADE+=("$PP")
 v=$(raw session.get --param "sessionID=$PP" | jget '",".join(p.get("effect","") for p in d["data"].get("permissions") or [])'); check "API 자식: permissions 명시 → 반영" "allow" "$v"
 has "PATH 유실에도 OC_BIN 절대경로 해소" "me    :" "$(env PATH=/usr/bin:/bin "$T" whoami 2>&1 | head -1)"
+
+echo "== 스웜 기본 (swarm.sh, 모델 호출 없음) =="
+SW="$(dirname "$T")/swarm.sh"; ST="st${TAG}"
+has "swarm models: 프리셋 섹션" "프리셋" "$("$SW" models)"
+check "swarm models: 프리셋 = model.config" "$("$T" model swarm 2>/dev/null | tr ' ' '\n' | sort | tr '\n' ' ')" "$("$SW" models | sed -n '/^프리셋/,/^무료/p' | grep '^  ' | sed 's/^  //' | sort | tr '\n' ' ')"
+"$SW" split README.md 4 "$W/sp" >/dev/null; check "swarm split: N 등분 파일 수" "4" "$(ls "$W/sp" | wc -l | tr -d ' ')"
+check "swarm split: 비어 있지 않은 줄 보존" "$(grep -c . README.md)" "$(cat "$W/sp"/chunk_*.txt | grep -c .)"
+printf '# 주석\necho :: run: echo OK . In the LAST line of your summary write exactly: W1_OK\ndate :: run: sleep 5 ; date . In the LAST line of your summary write exactly: W2_OK\n\n' > "$W/chunks.txt"
+fails "swarm spawn: 없는 chunks 파일" $SW spawn /nonexistent/chunks.txt --tag x
+has "swarm spawn: 잘못된 tag 사유" "--tag 는" "$("$SW" spawn "$W/chunks.txt" --tag "bad tag!" 2>&1)"
+na0=$("$T" ls --parent "$A" | wc -l); o=$("$SW" spawn "$W/chunks.txt" --models nope/nope --parent "$A" --tag "$ST" 2>&1 >/dev/null); rc=$?
+[ $rc -eq 1 ] && ok "swarm spawn: 전부 실패 시 exit 1" || bad "swarm spawn: 전부 실패 시 exit 1" "rc=$rc"
+has "swarm spawn: 전부 실패 시 요약 0/2" "발사 0/2" "$o"; has "swarm spawn: #2 사유까지 모움" "#2 생성:" "$o"
+check "swarm spawn: 전부 실패 시 세션 안 생김" "$na0" "$("$T" ls --parent "$A" | wc -l | tr -d ' ')"
+mk "swarmroot" "ses_${TAG}_root" >/dev/null; RT="$LAST"
+n0=$("$T" ls --parent "$RT" | wc -l | tr -d ' ')
+o=$("$SW" spawn "$W/chunks.txt" --dry-run --tag dry --parent "$RT"); check "swarm dry-run: 프롬프트 2개만 출력" "2" "$(printf '%s\n' "$o" | grep -c '^---')"
+check "swarm dry-run: 세션 안 생김" "$n0" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
+o=$("$SW" spawn --chunk-dir "$W/sp" --task "3줄 요약" --dry-run --tag dry --parent "$RT"); has "swarm chunk-dir dry-run: 본문 인라인" "<h1" "$o"; has "swarm chunk-dir dry-run: 담당 줄" "담당: sp 조각 2/4 — 3줄 요약" "$o"
+mk "[${ST}] #1 대기" "ses_swarm_${ST}_1" --parent "$RT" >/dev/null; mk "[${ST}] #3 대기" "ses_swarm_${ST}_3" --parent "$RT" >/dev/null
+o=$("$SW" status "$ST" --parent "$RT"); has "swarm status: 미투입(생성만 됨) 감지" "미투입" "$o"; has "swarm status: 집계에 미투입 2" "미투입 2" "$o"; has "swarm status: 없음(생성 실패) 감지" "없음(생성 실패) #2" "$o"
 
 if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
@@ -156,25 +182,31 @@ for m in $("$T" inbox "$A" | awk '{print $1}'); do "$T" cancel "$A" "$m" >/dev/n
 has "info: last run interrupted" "last run: interrupted" "$("$T" info "$A")"
 has "read: 마지막 실행 상태 표시" "[last run: interrupted]" "$("$T" read "$A")"
 
-echo "== 스웜 (swarm.sh) =="
-SW="$(dirname "$T")/swarm.sh"; ST="st${TAG}"
-has "swarm models: 프리셋 섹션" "프리셋" "$("$SW" models)"
-check "swarm models: 프리셋 = model.config" "$("$T" model swarm 2>/dev/null | tr ' ' '\n' | sort | tr '\n' ' ')" "$("$SW" models | sed -n '/^프리셋/,/^무료/p' | grep '^  ' | sed 's/^  //' | sort | tr '\n' ' ')"
-fails "swarm spawn: 없는 chunks 파일" $SW spawn /nonexistent/chunks.txt --tag x
-fails "swarm spawn: 잘못된 tag" $SW spawn "$W/chunks.txt" --tag "bad tag!"
-fails "swarm spawn: 없는 모델" $SW spawn "$W/chunks.txt" --models nope/nope --parent "$A" --tag "$ST"
-printf '# 주석\necho :: run: echo OK . In the LAST line of your summary write exactly: W1_OK\ndate :: run: sleep 5 ; date . In the LAST line of your summary write exactly: W2_OK\n\n' > "$W/chunks.txt"
-fails "swarm spawn: 세션 밖 + --parent 없음" env -u OPENCODE_SESSION_ID "$SW" spawn "$W/chunks.txt" --tag "$ST"
-mk "swarmroot" "ses_${TAG}_root" >/dev/null; RT="$LAST"
-check "swarm dry-run: 프롬프트 2개만 출력" "2" "$("$SW" spawn "$W/chunks.txt" --dry-run --tag dry --parent "$RT" | grep -c '^---')"
-check "swarm dry-run: 세션 안 생김" "0" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
-o=$("$SW" spawn "$W/chunks.txt" --tag "$ST" --parent "$RT" --cap 3 2>/dev/null); has "swarm spawn: 결정적 id #1" "ses_swarm_${ST}_1" "$o"; has "swarm spawn: 결정적 id #2" "ses_swarm_${ST}_2" "$o"
+echo "== 스웜 (swarm.sh, 실서버) =="
+SR="sr${TAG}"; M1="$("$T" model swarm 1 2>/dev/null)"
+fails "swarm spawn: 세션 밖 + --parent 없음" env -u OPENCODE_SESSION_ID "$SW" spawn "$W/chunks.txt" --tag "$SR"
+o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 2>/dev/null); has "swarm spawn: 결정적 id #1" "ses_swarm_${SR}_1" "$o"; has "swarm spawn: 결정적 id #2" "ses_swarm_${SR}_2" "$o"
 check "swarm spawn: 모델 라운드로빈(2개 상이)" "2" "$(printf '%s\n' "$o" | awk '{print $3}' | sort -u | wc -l | tr -d ' ')"
-has "swarm status: 직후엔 running" "running" "$("$SW" status "$ST" --parent "$RT")"
-"$T" wait "ses_swarm_${ST}_1" --timeout 150 >/dev/null; "$T" wait "ses_swarm_${ST}_2" --timeout 150 >/dev/null
-o=$("$SW" status "$ST" --parent "$RT"); has "swarm status: 완료 후 idle" "idle" "$o"; has "swarm status: 마지막 실행 succeeded" "succeeded" "$o"
-has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${ST}_1")"
-"$SW" spawn "$W/chunks.txt" --tag "$ST" --parent "$RT" --cap 3 >/dev/null 2>&1; check "swarm 재실행(같은 tag): 자식 수 불변" "2" "$("$T" ls --parent "$RT" | wc -l | tr -d ' ')"
+has "swarm status: 직후엔 running" "running" "$("$SW" status "$SR" --parent "$RT")"
+"$T" wait "ses_swarm_${SR}_1" --timeout 150 >/dev/null; "$T" wait "ses_swarm_${SR}_2" --timeout 150 >/dev/null
+o=$("$SW" status "$SR" --parent "$RT"); has "swarm status: 완료 후 idle" "idle" "$o"; has "swarm status: 마지막 실행 succeeded" "succeeded" "$o"; has "swarm status: 집계 줄" "성공 2" "$o"
+has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${SR}_1")"
+ucount() { raw session.message.list --param "sessionID=$1" --param type=user --param limit=50 | python3 -c 'import json,sys; print(sum(1 for m in json.load(sys.stdin).get("data",[])))'; }
+u0="$(ucount "ses_swarm_${SR}_1")"
+o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 2>/dev/null)
+check "swarm 재실행(같은 tag): 자식 수 불변" "2" "$("$T" ls --parent "$RT" --search "[$SR] #" | wc -l | tr -d ' ')"
+has "swarm 재실행: 이미 투입된 워커는 건너뜀" "이미 투입" "$o"
+check "swarm 재실행: 워커를 다시 깨우지 않음(user 메시지 수 불변)" "$u0" "$(ucount "ses_swarm_${SR}_1")"
+o=$("$SW" spawn "$W/chunks.txt" --tag "${SR}f" --parent "$RT" --models "$M1,nope/nope" --cap 3 2>&1); rc=$?
+[ $rc -eq 1 ] && ok "swarm 격리(실서버): 실패 시 exit 1" || bad "swarm 격리(실서버): 실패 시 exit 1" "rc=$rc out=[$(printf '%s' "$o" | head -c 200)]"
+has "swarm 격리(실서버): 요약 1/2" "발사 1/2" "$o"; has "swarm 격리(실서버): #2 생성 실패 사유" "#2 생성:" "$o"
+check "swarm 격리(실서버): #1 세션만 생성" "1" "$("$T" ls --parent "$RT" --search "[${SR}f] #" | wc -l | tr -d ' ')"
+"$SW" split README.md 2 "$W/cd" >/dev/null
+o=$("$SW" spawn --chunk-dir "$W/cd" --task "3줄 요약" --tag "cd${TAG}" --parent "$RT" --cap 3 2>/dev/null); has "swarm chunk-dir: #1 발사" "ses_swarm_cd${TAG}_1" "$o"
+"$T" wait "ses_swarm_cd${TAG}_1" --timeout 150 >/dev/null
+o="$("$T" read "ses_swarm_cd${TAG}_1")"
+check "swarm chunk-dir: 워커 보고 있음" "1" "$([ -n "$o" ] && echo 1 || echo 0)"
+if grep -q '"' <<<"$o"; then echo "NOTE  chunk-dir: 원문 인용 구절 포함"; else echo "NOTE  chunk-dir: 인용부호 없음(모델 순응)"; fi
 
 else
   echo "== 응답 · 전달 · 병렬 · 스웜: 모델 호출 검사는 --full 에서 실행 (건너뜀) =="

@@ -9,7 +9,7 @@ usage() {
 usage: team.sh <command> [args]
   new      <제목> [--agent general|explore|build|plan] [--model provider/model[#variant]]
                       [--parent ses_...] [--id ses_...] [--cwd dir]      세션 생성 → id 출력
-  send     <ses_id> "<텍스트>" [--queue] [--no-resume] [--id msg_...]      메시지 전송 (기본 steer, 즉시 반환)
+  send     <ses_id> "<텍스트>" [--queue] [--no-resume] [--id msg_...]      메시지 전송 (기본 steer, 즉시 반환; --id 있으면 무응답 시 1회 재시도)
   notify   <ses_id> "<텍스트>" [--label "짧은라벨"] [--no-resume]            synthetic 통지 (사용자가 안 친 user-role 메시지)
   say      <ses_id> "<텍스트>" [--timeout 180] [--queue]                    send + wait + 응답 출력 (동기 질의)
   wait     <ses_id> [--timeout 180]                                          idle 될 때까지 블록 → running/idle
@@ -54,14 +54,19 @@ cfg_load() {
 }
 
 # opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout. TEAM_TIMEOUT(기본 30s) 초과 시 중단.
-api() {
+api_try() {  # api 와 같지만 종료하지 않고 반환: 124=응답 없음, 1=에러(사유는 stderr 에 출력), 0=성공
   local out rc=0
   out="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" api "$@" 2>&1)" || rc=$?
-  [ "$rc" -ne 124 ] || err "opencode api ${1:-} 응답 없음(${TEAM_TIMEOUT:-30}s) — 세션 상태를 team.sh info 로 확인"
+  if [ "$rc" -eq 124 ]; then echo "[team.sh] opencode api ${1:-} 응답 없음(${TEAM_TIMEOUT:-30}s)" >&2; return 124; fi
   if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -q '^HTTP [0-9]'; then
-    err "opencode api ${1:-} 실패: $(printf '%s\n' "$out" | tr '\n' ' ' | cut -c1-240)"
+    echo "[team.sh] opencode api ${1:-} 실패: $(printf '%s\n' "$out" | tr '\n' ' ' | cut -c1-240)" >&2; return 1
   fi
   printf '%s\n' "$out"
+}
+api() {
+  local rc=0; api_try "$@" || rc=$?
+  [ "$rc" -ne 124 ] || err "opencode api ${1:-} 응답 없음(${TEAM_TIMEOUT:-30}s) — 세션 상태를 team.sh info 로 확인"
+  [ "$rc" -eq 0 ] || exit 1
 }
 
 # 파이프 리더: pyin '<python 본문>' [args...] — stdin JSON 으로 본문 실행. 빈 입력이면 조용히 1.
@@ -288,8 +293,20 @@ case "$cmd" in
     [ -z "${OPTS[--queue]:-}" ] || b+=("delivery=queue")
     [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=@json:false")
     [ -z "${OPTS[--id]:-}" ] || b+=("id=${OPTS[--id]}")
-    api session.prompt --param "sessionID=${POS[0]}" -d "$(jobj "${b[@]}")" \
-      | pyin 'import json, sys; d = json.load(sys.stdin)["data"]; print(d["id"], d["delivery"])'
+    body="$(jobj "${b[@]}")"
+    # 응답 없음(30s)은 일과성 서버 정체가 많다(실측 2026-12-02: 같은 요청의 재전송이 0.2초에 성공).
+    # 재시도는 메시지 중복이 없는 --id 가 있을 때만 1회(TEAM_SEND_RETRY 로 횟수, 0=끔). --id 없이는 첫 실패로 종료.
+    [[ "${TEAM_SEND_RETRY:-1}" =~ ^[0-9]+$ ]] || err "TEAM_SEND_RETRY 는 0 이상의 정수"
+    tries=1; [ -z "${OPTS[--id]:-}" ] || tries=$(( ${TEAM_SEND_RETRY:-1} + 1 ))
+    n=0
+    while :; do
+      n=$((n+1)); rc=0; out="$(api_try session.prompt --param "sessionID=${POS[0]}" -d "$body")" || rc=$?
+      [ "$rc" -eq 124 ] || break
+      [ "$n" -lt "$tries" ] || err "opencode api session.prompt 응답 없음(${TEAM_TIMEOUT:-30}s) ×$n — team.sh info ${POS[0]} 로 확인한 뒤 같은 --id 로 재전송하세요(메시지 중복 없음)"
+      echo "[team.sh] 응답 없음 — 재시도 $n/$((tries-1))" >&2
+    done
+    [ "$rc" -eq 0 ] || exit 1   # api_try 가 사유를 출력했다
+    printf '%s\n' "$out" | pyin 'import json, sys; d = json.load(sys.stdin)["data"]; print(d["id"], d["delivery"])'
     ;;
 
   notify)
