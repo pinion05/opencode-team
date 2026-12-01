@@ -57,7 +57,7 @@ OpenCode 에서 clone 후에도 스킬이 안 보이면 스킬 노출 정책(`sk
 SKILL.md                    개념·통로·방법·레시피(스웜 포함)·함정 (본문)
 scripts/team.sh             헬퍼 CLI (new/send/say/notify/wait/read/inbox/ls/siblings/…)
 scripts/swarm.sh            저가 모델 병렬 발사 — models / spawn / status
-scripts/selftest.sh         회귀 테스트 — 82개 검사, 2~3분, 저가 모델 호출 ~20회
+scripts/selftest.sh         회귀 테스트 — 89개 검사(유닛 7 + 통합 82), 2~3분, 저가 모델 호출 ~20회
 references/api.md           opencode api 치트시트 (검증된 요청/응답 형태)
 references/experiments.md   실험 기록 (무엇을 했고 무엇을 봤나)
 references/swarm-notes.md   스웜 실측 기록·비용 레버 (스웜 돌릴 때마다 여기에 누적)

@@ -15,13 +15,43 @@ has()  { local name="$1" needle="$2" got="$3"; [[ "$got" == *"$needle"* ]] && ok
 cleanup() {
   [ $KEEP = 1 ] || for s in "${MADE[@]:-}"; do [ -n "$s" ] && [ "$s" != "${OPENCODE_SESSION_ID:-}" ] && "$T" kill "$s" >/dev/null 2>&1; done
   [ $KEEP = 1 ] || rm -rf "${W:-/tmp/opencode-selftest}"
-  echo "---- pass=$PASS fail=$FAIL"; [ $FAIL -eq 0 ]
+  echo "---- pass=$PASS fail=$FAIL"; exit $(( FAIL > 0 ? 1 : 0 ))
 }
 trap cleanup EXIT
 LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }   # 서브셸에서 부르지 말 것(MADE 가 닿지 않음)
 fails() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name" "expected non-zero exit"; else ok "$name"; fi; }
 raw() { opencode api "$@" 2>/dev/null; }
 idles() { raw session.message.list --param "sessionID=$1" --param type=idle --param limit=50 | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data",[])))'; }
+
+echo "== 유닛 (say/read 메시지 추출, 모델 호출 없음) =="
+unit_out="$(python3 - "$T" <<'UNIT'
+import re, io, sys, json, contextlib
+src = open(sys.argv[1]).read()
+def body(name): return re.search(r"%s='\n(.*?)\n'\n" % name, src, re.S).group(1)
+def run(b, argv, data):
+    sys.argv = ["x"] + argv; sys.stdin = io.StringIO(json.dumps({"data": data})); buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try: exec(b, {"__name__": "x"}); code = 0
+        except SystemExit as e: code = e.code
+    return code, buf.getvalue()
+base = lambda text: [{"time": {"created": 5}, "type": "assistant", "content": [{"type": "text", "text": text}]},
+                     {"time": {"created": 6}, "type": "idle", "outcome": "succeeded"}]
+S, R = body("SAY_PY"), body("READ_PY")
+cases = [
+ ("say 본문: 텍스트", run(S, ["", "0"], base("hello")), (0, "hello\n")),
+ ("say 본문: 폭 없는 공백만 → 텍스트 없음(3)", run(S, ["", "0"], base("\u200b")), (3, "")),
+ ("say 본문: 공백만 → 텍스트 없음(3)", run(S, ["", "0"], base(" \n\t")), (3, "")),
+ ("say 본문: 실패 → 1", run(S, ["", "0"], [{"time": {"created": 6}, "type": "idle", "outcome": "failed", "error": {"type": "x", "message": "m"}}]), (1, "run failed: x: m\n")),
+ ("say 본문: 중단 → 2", run(S, ["", "0"], [{"time": {"created": 6}, "type": "idle", "outcome": "interrupted"}]), (2, "run interrupted\n")),
+ ("say 본문: 앵커 이전 메시지 제외", run(S, ["old", "0"], [{"id": "old", "time": {"created": 1}, "type": "assistant", "content": [{"type": "text", "text": "OLD"}]}] + base("NEW")), (0, "NEW\n")),
+ ("read 본문: 폭 없는 공백만 → 출력 없음", run(R, ["last", "1", "0"], base("\u200b")), (0, "")),
+]
+for name, got, want in cases:
+    print(("PASS  " if got == want else "FAIL  ") + name + ("" if got == want else " — want=%r got=%r" % (want, got)))
+UNIT
+)"
+printf '%s\n' "$unit_out"
+PASS=$((PASS + $(printf '%s\n' "$unit_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$unit_out" | grep -c '^FAIL')))
 
 echo "== 검증(세션 안 생김) =="
 fails "new: 잘못된 모델 형식"       $T new x --model nogoodformat
@@ -58,9 +88,13 @@ check "wait: idle 즉시 반환" "idle" "$("$T" wait "$A" --timeout 20)"
 BIG="START-$(python3 -c 'print(r"가나다 \"q\" \\ $x 🚀" * 1500)')-END"
 MID=$("$T" send "$A" "$BIG") && has "send: 30k 다중줄 텍스트" "steer" "$MID"
 "$T" wait "$A" --timeout 60 >/dev/null; has "read --all: 큰 텍스트 보존" "-END" "$("$T" read "$A" --all | head -c 400000)"
-"$T" send "$A" 'Run the shell command `pwd` and then say absolutely nothing. Do not output any text.' >/dev/null; "$T" wait "$A" --timeout 60 >/dev/null
-o=$("$T" say "$A" 'Run the shell command `pwd` and then say absolutely nothing. Do not output any text.' --timeout 60 2>&1); r=$?
-[ $r -eq 1 ] && has "say: 텍스트 없는 응답 → exit 1" "응답 텍스트가 없습니다" "$o" || bad "say: 텍스트 없는 응답 → exit 1" "rc=$r out=[$o]"
+# 모델이 "아무 말도 하지 마"를 가끔 어긴다(실측 2회 중 1회) — 순응 의존 검사는 최대 3회 재시도.
+for try in 1 2 3; do
+  o=$("$T" say "$A" 'Run the shell command `pwd` and then say absolutely nothing. Do not output any text.' --timeout 60 2>&1); r=$?
+  [ $r -eq 1 ] && break; sleep 1
+done
+if [ $r -eq 1 ]; then has "say: 텍스트 없는 응답(폭 없는 공백 포함) → exit 1" "응답 텍스트가 없습니다" "$o"
+else echo "SOFT  say: 텍스트 없는 응답 → 모델이 3회 모두 빈 답을 만들지 못함(공급자 의존): out=[$(printf '%s' "$o" | head -c 60)]"; fi
 BRK=$(raw session.create -d '{"title":"broken","agent":"general","model":{"providerID":"nope","id":"nope"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])'); MADE+=("$BRK")
 o=$("$T" say "$BRK" "hi" --timeout 60 2>&1); r=$?; [ $r -eq 1 ] && has "say: 고장 모델 → run failed" "run failed" "$o" || bad "say: 고장 모델 → run failed" "rc=$r out=[$o]"
 has "info: last run 실패 표시" "last run: failed" "$("$T" info "$BRK")"

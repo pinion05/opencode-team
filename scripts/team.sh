@@ -150,6 +150,10 @@ for s in json.load(sys.stdin).get("data", []):
 # 앵커 메시지($1) 이후의 메시지에서 추출. exit 0: assistant 텍스트 · 1: 실행 실패(사유 출력) · 2: 중단 · 3: 텍스트 없음
 SAY_PY='
 import json, sys
+def vis(t):  # 보이지 않는 문자(폭 없는 공백·BOM)만 있는 답은 텍스트가 아니다
+    for c in "\u200b\u200c\u200d\ufeff\u2060":
+        t = (t or "").replace(c, "")
+    return bool(t.strip())
 anchor, t0 = sys.argv[1], int(sys.argv[2])
 ms = sorted(json.load(sys.stdin).get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
 if anchor and any(m.get("id") == anchor for m in ms):
@@ -159,7 +163,7 @@ else:
 texts, idle = [], None
 for m in ms:
     if m.get("type") == "assistant":
-        texts += [p["text"] for p in m.get("content", []) if p.get("type") == "text" and p.get("text", "").strip()]
+        texts += [p["text"].strip() for p in m.get("content", []) if p.get("type") == "text" and vis(p.get("text"))]
     elif m.get("type") == "idle":
         idle = m
 if texts:
@@ -174,6 +178,10 @@ sys.exit(3)
 
 READ_PY='
 import json, sys
+def vis(t):  # 보이지 않는 문자(폭 없는 공백·BOM)만 있는 답은 텍스트가 아니다
+    for c in "\u200b\u200c\u200d\ufeff\u2060":
+        t = (t or "").replace(c, "")
+    return bool(t.strip())
 mode, last, tools = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
 ms = sorted(json.load(sys.stdin).get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
 out, idle = [], None
@@ -184,8 +192,8 @@ for m in ms:
     elif t == "assistant":
         parts = []
         for p in m.get("content", []):
-            if p.get("type") == "text" and p.get("text", "").strip():
-                parts.append(p["text"])
+            if p.get("type") == "text" and vis(p.get("text")):
+                parts.append(p["text"].strip())
             elif tools and p.get("type") == "tool":
                 st = p.get("state", {})
                 parts.append("  [tool %s] %s" % (p.get("tool"), json.dumps(st.get("input"), ensure_ascii=False)[:160]))
