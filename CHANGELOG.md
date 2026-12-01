@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 — 2026-12-01
+
+- 흡수 누락 보완: `explore` 에이전트의 thoroughness(quick/medium/very thorough) 지시 방식을 레시피 A 에 복원.
+
 ## 1.1.1 — 2026-12-01
 
 - `say`/`read`: **폭 없는 공백(U+200B 등)·BOM 만으로 된 답을 "텍스트 없음"으로 처리** — "아무 말도 하지 마"에 모델이

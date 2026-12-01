@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.1.1
+version: 1.1.2
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -188,7 +188,7 @@ $T kill ses_xxx                         # 세션 삭제(자식까지)
   들어도 유료 provider(mistral·nanogpt·opengateway…)가 섞이니 이름만으로 자동으로 고르지 마라.
 - **발사**: `subagent` 호출 n개를 **한 블록에**(블록을 나누면 오케스트레이터 턴이 낭비된다 — 워커 실행 자체는
   블록을 나눠도 병렬, 실측) 또는 `scripts/swarm.sh spawn chunks.txt --background "한 줄"`(한 줄=`제목 :: 담당`,
-  모델 라운드로빈, 결정적 id `ses_swarm_<tag>_n` → 같은 tag 재실행은 멱등). 코드베이스 탐색은 `explore`.
+  모델 라운드로빈, 결정적 id `ses_swarm_<tag>_n` → 같은 tag 재실행은 멱등). 코드베이스 탐색은 `explore`(thoroughness 를 프롬프트에: quick/medium/very thorough).
 - **템플릿**: "병렬 스웜의 팀원 중 한 명" + 배경 한 줄 + 담당 + 방법 + "N줄 이내 불릿, 증거 1개 이상(출처 URL/
   명령 출력 스니펫), 시크릿 마스킹". 로컬 진단이면 "정상/이상 판정"을 명시적으로 요구하면 추측 대신 실행으로 답한다.
 - **수집**: 워커가 끝날 때마다 자동 도착(poll 금지). `swarm.sh status <tag>` 로 미완료·`failed` 를 보고 실패 워커는
