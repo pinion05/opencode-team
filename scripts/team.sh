@@ -105,16 +105,21 @@ PY
 #   parse_flags "값없는플래그 나열" "값플래그 나열" "$@" — 값 플래그 목록에 없는 --x 는 에러(조용히 버리지 않는다, 이슈 #27).
 POS=(); declare -A OPTS=()
 parse_flags() {  # parse_flags "<bools>" "<vals>" "$@"
-  local bools=" $1 " vals=" $2 " k end=0; shift 2
+  local bools=" $1 " vals=" $2 " k v end=0; shift 2
   while [ $# -gt 0 ]; do
     if [ "$1" = "--" ] && [ "$end" = 0 ]; then end=1; shift; continue; fi
     if [ "$end" = 0 ] && [[ "$1" == --* ]]; then
       k="${1%%=*}"
+      if [[ "$1" == *=* ]]; then   # --k=v: 값은 '=' 뒤만 본다 — 다음 토큰을 값으로 삼키지 않는다(이슈 #48)
+        v="${1#*=}"
+        [ -n "$v" ] || err "$k 에 값이 필요합니다(--k= 처럼 비울 수 없다)"
+        if [[ "$bools" == *" $k "* ]]; then err "$k 는 값 없는 플래그다 — 값을 줄 수 없다(이슈 #47)"
+        elif [[ "$vals" == *" $k "* ]]; then OPTS["$k"]="$v"; shift; continue
+        else err "unknown flag $k"; fi
+      fi
       if [[ "$bools" == *" $k "* ]]; then OPTS["$k"]=1; shift; continue; fi
       if [[ "$vals" == *" $k "* ]]; then
-        if [[ "$1" == *=* ]] && [ -n "${1#*=}" ]; then OPTS["$k"]="${1#*=}"; shift
-        else [ $# -ge 2 ] && [ -n "${2:-}" ] || err "$k 에 값이 필요합니다"; OPTS["$k"]="$2"; shift 2; fi
-        continue
+        [ $# -ge 2 ] && [ -n "${2:-}" ] || err "$k 에 값이 필요합니다"; OPTS["$k"]="$2"; shift 2; continue
       fi
       err "unknown flag $k"
     fi

@@ -53,7 +53,8 @@ has "parse: 초과 위치 인자는 거절(#27)" "위치 인자는 0~1 개" "$("
 has "parse: --k=v 형식(#27)" "opencode api session.message.list" "$("$T" read "$X0" --last=3 2>&1 | head -1)"
 has "parse: '--' 종결자(#28)" "session.prompt 실패" "$("$T" send -- "$X0" "-x" 2>&1 | head -1)"   # -- 뒤는 전부 위치 인자라 1개만 받아 usage 에러(플래그 오류가 아님)
 fails "parse: --id 값 없음" $T send "$X0" x --id
-fails "parse: --queue 는 값 없는 플래그" $T send "$X0" x --queue=1
+has "parse: 값 없는 플래그에 =값 은 거절(#47)" "값 없는 플래그" "$("$T" send "$X0" x --queue=0 2>&1)"
+has "parse: --k= 빈 값은 다음 토큰을 삼키지 않음(#48)" "--id 에 값이 필요" "$("$T" send "$X0" x --id= --queue 2>&1)"
 has "encode: '@json:' 로 시작하는 제목은 문자열 그대로(#30)" "ses_${TAG}_jj" "$("$T" new '@json:{"a":1}' --id "ses_${TAG}_jj" 2>&1)"; MADE+=("ses_${TAG}_jj")
 check "encode: 제목이 변조되지 않음" '@json:{"a":1}' "$("$T" info "ses_${TAG}_jj" | sed -n 's/^title  : //p')"
 "$T" send "ses_${TAG}_jj" '@json:false' --no-resume >/dev/null 2>&1 && ok "encode: '@json:false' 본문은 문자열로 전송(#30)" || bad "encode: '@json:false' 본문은 문자열로 전송(#30)" "전송 실패"
