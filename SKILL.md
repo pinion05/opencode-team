@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.0.2
+version: 1.0.3
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -227,11 +227,7 @@ $T kill ses_xxx                         # 세션 삭제(자식까지)
 
 ## 10. 버전 · 업데이트
 
-- 소스: https://github.com/pinion05/opencode-team (`SKILL.md`, `scripts/team.sh`, `references/`)
-- 로컬 설치 폴더가 곧 git clone: `git -C ~/.agents/skills/opencode-team pull`
+- 소스: https://github.com/pinion05/opencode-team
 - 변경 기록: `CHANGELOG.md`. 버전은 이 파일 frontmatter 의 `version`.
-- OpenCode 에서 안 보이면(스킬 노출은 이 스킬 고유 문제가 아님): `local-skill-search` 의 "OpenCode 노출" 절차
-  (`skill-search.sh oc` / `oc-add opencode-team`).
-- 실측 기준: OpenCode v2.4.3 (2026-12-01). OpenCode 를 올린 뒤 동작이 이상하면
-  `opencode api GET /openapi.json > /tmp/openapi.json` 로 `session.*` 작업이 바뀌었는지 먼저 확인하고
-  `references/experiments.md` 의 실험을 다시 돌려 갱신한다.
+- 이 스킬은 스스로 성장하는 스킬입니다. 사용중 불편, 잘못된정보, 더 최적화할 방법 등이 있다면 수정하고 저장소에 푸시하세요.
+- skill.md 의 텍스트가 늘어나는것을 경계합니다. 텍스트 다이어트철학.
