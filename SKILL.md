@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.1.2
+version: 1.1.3
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -72,8 +72,9 @@ $(dirname $T)/swarm.sh spawn chunks.txt --background "한 줄"   # N개 발사, 
   sleep 중 보낸 팔로업이 sleep 끝난 직후 주입), 끝났으면 그 세션의 컨텍스트를 유지한 채 새 라운드.
   **중간 보고만 남기고 끝난 워커**도 재스폰하지 말고 이렇게 "마무리 + 출력 형식"을 재지시(확보한 실측은 살리고
   추가 작업 금지를 명시). 실행 중인지는 `team.sh info` 로 확인하고 보낸다.
-- 모델·에이전트는 기본적으로 부모 것을 상속한다. `subagent` 도구에 `model`·`agent` 를 지정할 수 있고(실측 반영),
-  API 경로는 추가로 제목·id·권한까지 정한다.
+- **상속 차이 (실측)**: `subagent` 도구 자식은 부모의 모델·**부여 권한**을 상속한다. **API 자식(`session.create`)은
+  상속이 없다** — 모델 미지정 시 빈 값으로 만들어져 실행 때 config 기본 모델로 돌아가고(부모 모델 아님), 권한은 `[]`.
+  권한이 필요한 API 자식은 `permissions` 로 명시해 넘긴다. `kind=subagent` 잡 추적은 `subagent` 도구 호출에만 생긴다.
 - 결과의 `state`: `completed` / `cancelled`(`interrupt`) / `error`(모델 불가 등: "Model unavailable: …").
 - 자식 안에서 `subagent` 도구로 손자를 띄우는 건 기본적으로 막혀 있다:
   `Subagent depth limit reached (1). Increase "experimental.subagent_depth"`.

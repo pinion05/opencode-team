@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.3 — 2026-12-01
+
+- **subagent 도구 자식 vs API 자식 동일성 측정**(E13): 보고 체인·팔로업 상호 운용은 동일하나
+  ① API 자식은 모델 미지정 시 빈 값(실행 때 config 기본 모델, 부모 모델 아님) ② 부여 권한 미상속
+  (`permissions` 명시로 해결) ③ `kind=subagent` 잡은 도구 호출에만 등록. §3 교정(1.1.0 의 "부모 상속" 서술은 도구 쪽에만 해당).
+- **PATH 유실 보강**(E14): 백그라운드 서비스 재시작 후 이 세션 PATH 에서 `~/.opencode/bin` 이 사라져
+  bare `opencode` 가 전부 실패한 사고. `team.sh`/`swarm.sh` 가 `OC_BIN` 절대경로를 해소. 재현 검사 회귀 추가.
+- **세션 id 가드**: `send/read/say/…` 의 위치 인자가 빈 값이거나 `ses_` 가 아니면 API 호출 전에 차단 — 빈 sid 로
+  호출하면 CLI 도움말이 그대로 새어 나오던 것 수정.
+- selftest 정비: 기본 모델을 `vibe-proxy/zai-glm-5-3-flash` 로(zai-coding-plan 5시간 quota 소진으로 17검사가 동시 실패 —
+  실측). 유닛 검사를 `scripts/selftest_unit.py` 로 분리(heredoc 속 파이썬 인용이 bash 구문을 깨뜨리는 사고 2회).
+  `KEEP` 미초기화로 cleanup 이 죽어 세션이 남던 것 수정. 총 95검사(유닛 7 + 통합 88).
+- 교훈(E14): `f() { … "문자열" }` 처럼 **한 줄 함수를 따옴표로 닫으면 bash 가 `}` 를 인식 못 한다** → 함수는 여러 줄로.
+
 ## 1.1.2 — 2026-12-01
 
 - 흡수 누락 보완: `explore` 에이전트의 thoroughness(quick/medium/very thorough) 지시 방식을 레시피 A 에 복원.

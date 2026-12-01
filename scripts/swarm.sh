@@ -10,7 +10,12 @@
 # chunks.txt: 한 줄에 "제목 :: 담당 내용". '# 으로 시작하는 줄은 무시.
 # 워커 프롬프트 템플릿은 아래 PROMPT. 배경은 한 줄로 — 워커는 새 컨텍스트라 이 줄이 전부다.
 set -euo pipefail
-T="$(cd "$(dirname "$0")" && pwd)/team.sh"
+T="$(cd "$(dirname "$0")" && pwd)/team.sh"   # team.sh 가 OC_BIN(opencode 절대경로)을 해소한다
+OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
+[ -n "$OC_BIN" ] || for c in "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode" /usr/local/bin/opencode; do
+  [ -x "$c" ] && OC_BIN="$c" && break
+done
+export OC_BIN
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 err() { echo "[swarm.sh] $*" >&2; exit 1; }
 [ $# -ge 1 ] || usage
@@ -36,7 +41,7 @@ parse() {  # parse <파일필수여부> "$@"
 }
 # 기본 프리셋(스킬 지정). 이름에 flash 가 들었다고 자동 고르지 않는다 — 유료 provider 가 섞인다(실측 14개).
 PRESETS="vibe-proxy/deepseek-v4-1-flash-1017,vibe-proxy/zai-glm-5-3-flash"
-all_models() { opencode models 2>/dev/null | grep -v '^$' || true; }
+all_models() { "${OC_BIN:-opencode}" models 2>/dev/null | grep -v '^$' || true; }
 preset_models() {  # 프리셋 중 실제 존재하는 것만
   local all; all="$(all_models)"; local out=()
   for m in ${PRESETS//,/ }; do grep -qxF -- "$m" <<<"$all" && out+=("$m"); done

@@ -169,9 +169,45 @@ B 에게 팔로업: "subagent 도구로 손자를 띄워라, 안 되면 API 로"
 | 비용 레버 | "프롬프트 길이가 최대 레버" | "깨울 때마다 전체 컨텍스트" | 워커 1회 ≈38K 입력(32K 고정) — **팀이 맞음**. 레버 = 워커 수 × 호출 횟수 |
 | 모델 후보 | `opencode models \| grep vibe-proxy` | `--model` 검증 | `grep flash` 는 유료 provider 14개를 섞는다 → `swarm.sh` 기본값 프리셋 2개로 제한 |
 
+## E13. `subagent` 도구 자식 vs API 자식 — 동일성 비교 (v2.4.3)
+
+같은 프롬프트·같은 저가 모델로 양쪽을 띄워 메타데이터 diff·잡·상호 운용을 측정.
+
+| 항목 | 측정 | 결론 |
+|---|---|---|
+| 부모 보고 | 양쪽 모두 종료 시 `<background-result>`, 실패 시 `state="error"`(quota: "Usage limit reached…") | **동일** |
+| 팔로업 상호 운용 | `subagent` 도구로 **API 자식**에 팔로업 → `INTEROP_OK` (역방향은 E4/E5 에서 확인) | **완전 상호 운용** |
+| 메타데이터 | diff = id/title/모델(지정값)/`permissions` 뿐 | 나머지 동일 |
+| **모델 기본값** | `subagent` 도구: 부모 모델 상속. API: `--model` 미지정 → `session.get` 모델 **빈 값**, 실행 시점에 **config 기본 모델**(이 환경 `vibe-proxy/deepseek-v4-1-flash-1017`)로 실행 — 부모 세션의 모델이 아님 | **차이** |
+| **권한 상속** | `subagent` 도구 자식: 부모의 부여 권한(`browser` allow 등) 복사. API 자식: `permissions: []` — `session.create` 에 `permissions` 를 명시하면 그대로 반영됨 | **차이** |
+| **잡 추적** | `subagent` 도구 호출 → `experimental.job.list` 에 `kind=subagent` 잡 등록. API `new`+`send` → 잡 없음 | **차이** |
+
+참고: zai-coding-plan 5시간 quota 초과 시 자식은 `state="error"` + "Usage limit reached… reset at …" 로 보고 — 모델 가용성과 무관한 하네스 문제가 아니다.
+
+## E14. PATH 유실 사고 (2026-12-01 22:13)
+
+백그라운드 서비스가 재시작(reason=missing, 로그에 crash 기록 없음)하면서 이 세션 shell 의 PATH 에서
+`~/.opencode/bin` 이 사라짐 → bare `opencode` 호출 전부 실패. **`team.sh`/`swarm.sh` 가 `opencode` 를
+절대경로(`OC_BIN`, `command -v` → `~/.opencode/bin` 등 폴백)로 해소하도록 수정.** PATH 를 깨뜨린 채
+`env PATH=/usr/bin:/bin` 로 재현해 회귀에 추가.
+
+보정: 이 사고를 고치다가 bash 구문 오류를 여러 번 냈고, 그 원인 두 가지를 격리 실험으로 확정했다.
+
+- **`f() { … "문자열" }` 한 줄 함수는 깨진다.** 마지막 명령이 따옴표로 끝나고 바로 ` }` 가 오면 bash 가 닫는 `}` 를
+  못 찾아 파일 끝까지 삼킨다(`f() { true || err "x" }` → BREAK, `err "x"; }` → OK, `err "x" }` 멀티라인 → OK).
+  글자(한글·`…`·`${}`)는 무관. 한 줄 "last-command-in-quotes" 토글 실험으로 확정. **함수는 여러 줄로.**
+- **selftest 안의 파이썬 heredoc 인용**: `"$( … python3 -c '…(" ".join(…))…' )"` 형태가 bash 구문을 깨뜨린다 →
+  유닛 검사를 `scripts/selftest_unit.py` 로 분리. 또한 "한 줄 지우기"로 범인 줄을 찾는 기계적 방법이 유효했다.
+
 ## team.sh 를 만들면서 잡은 버그 (다시 만들 때 참고)
 
 1. `timeout "$to" api …` → `api` 는 셸 함수라 `timeout` 이 못 찾음. `timeout "$to" opencode api …`.
 2. `cmd | python3 - <<'PY'` → heredoc 가 파이프 stdin 을 덮어쓴다. `python3 -c '…'` 로.
 3. bash 단어 분할 → 제목의 공백이 깨짐. 배열 `"${b[@]}"` 로.
 4. `json.dumps` 를 두 번 해 본문에 따옴표가 붙음. 객체 조립은 한 번만.
+5. 한 줄 함수 `f() { … "str" }` 는 `}` 인식 실패 → 여러 줄로 쓴다(위 E14 보정).
+6. selftest 의 EXIT 트랩이 `KEEP` 미초기화로 죽으면 세션이 남는다 → 변수는 항상 기본값과 함께 초기화.
+7. 구문 오류는 **HEAD 에서 변경을 한 단계씩 재적용하며 매번 `bash -n`** 이 가장 빠르다. 줄 삭제 스캔·잘린 prefix 스캔은
+   잘린 파일이 항상 EOF 를 뱉어 헛돈다.
+8. selftest 기본 모델이 zai(5시간 quota)였다가 한도에 걸려 17개 검사가 한꺼번에 실패 — 기본은 vibe-proxy,
+   `--model`/`SELFTEST_MODEL` 로 교체 가능.

@@ -30,10 +30,17 @@ EOF
 # 에러 출력 + exit 1. 메시지가 비면(업스트림 에러가 이미 출력된 경우) 조용히 종료.
 err() { [ -n "${1:-}" ] && echo "[team.sh] $*" >&2; exit 1; }
 
+# opencode 바이너리 해소: PATH 가 깨져도(~/.opencode/bin 누락, 실측 사고) 절대경로로 찾는다
+OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
+[ -n "$OC_BIN" ] || for c in "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode" /usr/local/bin/opencode; do
+  [ -x "$c" ] && OC_BIN="$c" && break
+done
+[ -n "$OC_BIN" ] || { echo "[team.sh] opencode 바이너리를 못 찾음 (PATH, ~/.opencode/bin)" >&2; exit 1; }
+
 # opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout. TEAM_TIMEOUT(기본 30s) 초과 시 중단.
 api() {
   local out rc=0
-  out="$(timeout "${TEAM_TIMEOUT:-30}" opencode api "$@" 2>&1)" || rc=$?
+  out="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" api "$@" 2>&1)" || rc=$?
   [ "$rc" -ne 124 ] || err "opencode api ${1:-} 응답 없음(${TEAM_TIMEOUT:-30}s) — 세션 상태를 team.sh info 로 확인"
   if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -q '^HTTP [0-9]'; then
     err "opencode api ${1:-} 실패: $(printf '%s\n' "$out" | tr '\n' ' ' | cut -c1-240)"
@@ -84,7 +91,7 @@ parse_flags() {  # parse_flags "값없는플래그 나열" "$@"
 # wait_idle <sid> <timeout> → 0: idle 도달, 124: 타임아웃(아직 실행 중)
 wait_idle() {
   local sid="$1" to="$2" rc=0
-  timeout "$to" opencode api experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
+  timeout "$to" "$OC_BIN" api experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || err "experimental.session.wait 실패 (세션 id 확인): $sid"
   return $rc
 }
@@ -127,6 +134,13 @@ if sys.argv[1] not in ids:
 ' "$1" 2>&1)" || err "$out"
 }
 
+# 세션 id 위치 인자 검증 (빈 값 또는 ses_ 접두 아님). 한 줄 함수로 쓰면 bash 파서가 깨지므로(실측) 여러 줄로.
+guard_sid() {
+  case "$1" in
+    ses_*) return 0 ;;
+  esac
+  err "session id required (ses_...), got: [$1]"
+}
 guard_self() {  # $1 = 대상 세션 id
   if [ "$1" = "${OPENCODE_SESSION_ID:-}" ] && [ -z "${OPTS[--force]:-}" ]; then
     err "자기 자신($1)에게는 쓸 수 없습니다 — 현재 실행이 끊깁니다. 정 필요하면 --force"
@@ -252,6 +266,7 @@ case "$cmd" in
   send)
     parse_flags "--queue --no-resume" "$@"
     [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: send <ses_id> \"<텍스트>\" [--queue] [--no-resume] [--id msg_]"
+    guard_sid "${POS[0]}"
     b=("text=${POS[1]}")
     [ -z "${OPTS[--queue]:-}" ] || b+=("delivery=queue")
     [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=@json:false")
@@ -263,6 +278,7 @@ case "$cmd" in
   notify)
     parse_flags "--no-resume" "$@"
     [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: notify <ses_id> \"<텍스트>\" [--label 라벨] [--no-resume]"
+    guard_sid "${POS[0]}"
     b=("text=${POS[1]}")
     [ -z "${OPTS[--label]:-}" ] || b+=("description=${OPTS[--label]}")
     [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=@json:false")
@@ -273,6 +289,7 @@ case "$cmd" in
   say)
     parse_flags "--queue" "$@"
     [ ${#POS[@]} -ge 2 ] && [ -n "${POS[1]}" ] || err "usage: say <ses_id> \"<텍스트>\" [--timeout N] [--queue]"
+    guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
     t0=$(( $(date +%s%3N) - 500 ))
     # 앵커: 보내기 직전의 마지막 메시지 id. 이 뒤의 assistant 텍스트만 출력한다(직전 응답 재출력 방지).
@@ -291,6 +308,7 @@ case "$cmd" in
   wait)
     parse_flags "" "$@"
     [ ${#POS[@]} -ge 1 ] || err "usage: wait <ses_id> [--timeout N]"
+    guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
     rc=0; wait_idle "$sid" "$to" || rc=$?
     api session.get --param "sessionID=$sid" | pyin '
@@ -306,6 +324,7 @@ print("running" if (b and (not i or b > i)) else "idle")
   read)
     parse_flags "--all --tools" "$@"
     [ ${#POS[@]} -ge 1 ] || err "usage: read <ses_id> [--last N] [--all] [--tools]"
+    guard_sid "${POS[0]}"
     last="${OPTS[--last]:-1}"
     [[ "$last" =~ ^[1-9][0-9]*$ ]] || err "--last 는 1 이상의 정수: $last"
     api session.message.list --param "sessionID=${POS[0]}" --param "limit=200" \
@@ -315,6 +334,7 @@ print("running" if (b and (not i or b > i)) else "idle")
   inbox)
     parse_flags "" "$@"
     [ ${#POS[@]} -ge 1 ] || err "usage: inbox <ses_id>"
+    guard_sid "${POS[0]}"
     api session.inbox.list --param "sessionID=${POS[0]}" | pyin '
 import json, sys
 for x in json.load(sys.stdin).get("data", []):
@@ -327,6 +347,7 @@ for x in json.load(sys.stdin).get("data", []):
   cancel)
     parse_flags "" "$@"
     [ ${#POS[@]} -ge 2 ] || err "usage: cancel <ses_id> <msg_id>"
+    guard_sid "${POS[0]}"
     api session.inbox.cancel --param "sessionID=${POS[0]}" --param "inboxID=${POS[1]}" >/dev/null && echo "cancelled ${POS[1]}"
     ;;
 
@@ -366,6 +387,7 @@ print("title :", d.get("title"))
     parse_flags "" "$@"
     sid="${POS[0]:-${OPENCODE_SESSION_ID:-}}"
     [ -n "$sid" ] || err "usage: info <ses_id>"
+    guard_sid "$sid"
     api session.get --param "sessionID=$sid" | pyin "$INFO_PY"
     api session.message.list --param "sessionID=$sid" --param "type=idle" --param "limit=1" | pyin '
 import json, sys
@@ -379,7 +401,7 @@ if d:
   jobs)
     parse_flags "" "$@"
     args=()
-    [ -z "${POS[0]:-}" ] || args+=(--param "sessionID=${POS[0]}" --param "descendants=true")
+    [ -z "${POS[0]:-}" ] || { guard_sid "${POS[0]}"; args+=(--param "sessionID=${POS[0]}" --param "descendants=true"); }
     api experimental.job.list "${args[@]}" | pyin '
 import json, sys
 for j in json.load(sys.stdin).get("data", []):
@@ -390,6 +412,7 @@ for j in json.load(sys.stdin).get("data", []):
   stop)
     parse_flags "--force" "$@"
     [ ${#POS[@]} -ge 1 ] || err "usage: stop <ses_id> [--force]"
+    guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
     api session.interrupt --param "sessionID=${POS[0]}" -d '{}'
     echo
@@ -398,6 +421,7 @@ for j in json.load(sys.stdin).get("data", []):
   kill)
     parse_flags "--force" "$@"
     [ ${#POS[@]} -ge 1 ] || err "usage: kill <ses_id> [--force]"
+    guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
     api session.remove --param "sessionID=${POS[0]}" >/dev/null && echo "deleted ${POS[0]}"
     ;;

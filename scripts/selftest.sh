@@ -5,7 +5,8 @@ set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)/team.sh"
 cd "$(dirname "$0")/.." || exit 1          # 상대경로 검사 기준
 W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
-MODEL="zai-coding-plan/glm-5.3-flash"; KEEP=0
+MODEL="${SELFTEST_MODEL:-vibe-proxy/zai-glm-5-3-flash}"   # zai 는 5h quota 에 걸림(실측) — 기본은 vibe-proxy
+KEEP=0
 while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
 TAG="selftest_$(date +%s)_$$"; MADE=(); PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "PASS  $1"; }
@@ -20,36 +21,12 @@ cleanup() {
 trap cleanup EXIT
 LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }   # 서브셸에서 부르지 말 것(MADE 가 닿지 않음)
 fails() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name" "expected non-zero exit"; else ok "$name"; fi; }
-raw() { opencode api "$@" 2>/dev/null; }
+OC_BIN="${OC_BIN:-$(command -v opencode || true)}"; [ -n "$OC_BIN" ] || [ -x "$HOME/.opencode/bin/opencode" ] && OC_BIN="$HOME/.opencode/bin/opencode"
+raw() { "$OC_BIN" api "$@" 2>/dev/null; }
 idles() { raw session.message.list --param "sessionID=$1" --param type=idle --param limit=50 | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data",[])))'; }
 
 echo "== 유닛 (say/read 메시지 추출, 모델 호출 없음) =="
-unit_out="$(python3 - "$T" <<'UNIT'
-import re, io, sys, json, contextlib
-src = open(sys.argv[1]).read()
-def body(name): return re.search(r"%s='\n(.*?)\n'\n" % name, src, re.S).group(1)
-def run(b, argv, data):
-    sys.argv = ["x"] + argv; sys.stdin = io.StringIO(json.dumps({"data": data})); buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        try: exec(b, {"__name__": "x"}); code = 0
-        except SystemExit as e: code = e.code
-    return code, buf.getvalue()
-base = lambda text: [{"time": {"created": 5}, "type": "assistant", "content": [{"type": "text", "text": text}]},
-                     {"time": {"created": 6}, "type": "idle", "outcome": "succeeded"}]
-S, R = body("SAY_PY"), body("READ_PY")
-cases = [
- ("say 본문: 텍스트", run(S, ["", "0"], base("hello")), (0, "hello\n")),
- ("say 본문: 폭 없는 공백만 → 텍스트 없음(3)", run(S, ["", "0"], base("\u200b")), (3, "")),
- ("say 본문: 공백만 → 텍스트 없음(3)", run(S, ["", "0"], base(" \n\t")), (3, "")),
- ("say 본문: 실패 → 1", run(S, ["", "0"], [{"time": {"created": 6}, "type": "idle", "outcome": "failed", "error": {"type": "x", "message": "m"}}]), (1, "run failed: x: m\n")),
- ("say 본문: 중단 → 2", run(S, ["", "0"], [{"time": {"created": 6}, "type": "idle", "outcome": "interrupted"}]), (2, "run interrupted\n")),
- ("say 본문: 앵커 이전 메시지 제외", run(S, ["old", "0"], [{"id": "old", "time": {"created": 1}, "type": "assistant", "content": [{"type": "text", "text": "OLD"}]}] + base("NEW")), (0, "NEW\n")),
- ("read 본문: 폭 없는 공백만 → 출력 없음", run(R, ["last", "1", "0"], base("\u200b")), (0, "")),
-]
-for name, got, want in cases:
-    print(("PASS  " if got == want else "FAIL  ") + name + ("" if got == want else " — want=%r got=%r" % (want, got)))
-UNIT
-)"
+unit_out="$(python3 "$(dirname "$T")/selftest_unit.py" "$T")"
 printf '%s\n' "$unit_out"
 PASS=$((PASS + $(printf '%s\n' "$unit_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$unit_out" | grep -c '^FAIL')))
 
@@ -82,6 +59,15 @@ if [ $r -eq 0 ]; then check "new: 상대 cwd → 절대경로" "$(cd "$(dirname 
 check "new: 같은 id 재호출 = 멱등" "$A" "$("$T" new "다른 제목" --id "ses_${TAG}_a")"
 check "new: 멱등 — 제목 안 바뀜" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
 
+echo "== 동일성 (API vs subagent 도구, 생성만 — 모델 호출 없음) =="
+jget() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d}))' "$1" 2>/dev/null; }
+NP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api default","agent":"general"}' | jget 'd["data"]["id"]'); [ -n "$NP" ] && MADE+=("$NP")
+v=$(raw session.get --param "sessionID=$NP" | jget '(d["data"].get("model") or {}).get("id")'); check "API 자식: 모델 미지정 → 빈(실행 때 config 기본)" "None" "$v"
+v=$(raw session.get --param "sessionID=$NP" | jget 'd["data"].get("permissions")'); check "API 자식: 권한 미상속(키 없음)" "None" "$v"
+PP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api perms","agent":"general","permissions":[{"action":"browser","resource":"*","effect":"allow"}]}' | jget 'd["data"]["id"]'); [ -n "$PP" ] && MADE+=("$PP")
+v=$(raw session.get --param "sessionID=$PP" | jget '",".join(p.get("effect","") for p in d["data"].get("permissions") or [])'); check "API 자식: permissions 명시 → 반영" "allow" "$v"
+has "PATH 유실에도 OC_BIN 절대경로 해소" "me    :" "$(env PATH=/usr/bin:/bin "$T" whoami 2>&1 | head -1)"
+
 echo "== 응답 =="
 has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 90)"
 check "wait: idle 즉시 반환" "idle" "$("$T" wait "$A" --timeout 20)"
@@ -93,8 +79,11 @@ for try in 1 2 3; do
   o=$("$T" say "$A" 'Run the shell command `pwd` and then say absolutely nothing. Do not output any text.' --timeout 60 2>&1); r=$?
   [ $r -eq 1 ] && break; sleep 1
 done
-if [ $r -eq 1 ]; then has "say: 텍스트 없는 응답(폭 없는 공백 포함) → exit 1" "응답 텍스트가 없습니다" "$o"
-else echo "SOFT  say: 텍스트 없는 응답 → 모델이 3회 모두 빈 답을 만들지 못함(공급자 의존): out=[$(printf '%s' "$o" | head -c 60)]"; fi
+if [ "$r" -eq 1 ]; then
+  has "say: 텍스트 없는 응답 → exit 1" "응답 텍스트가 없습니다" "$o"
+else
+  echo "SOFT  say: 텍스트 없는 응답 → 모델이 3회 모두 빈 답을 만들지 못함: out=[$(printf '%s' "$o" | head -c 60)]"
+fi
 BRK=$(raw session.create -d '{"title":"broken","agent":"general","model":{"providerID":"nope","id":"nope"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])'); MADE+=("$BRK")
 o=$("$T" say "$BRK" "hi" --timeout 60 2>&1); r=$?; [ $r -eq 1 ] && has "say: 고장 모델 → run failed" "run failed" "$o" || bad "say: 고장 모델 → run failed" "rc=$r out=[$o]"
 has "info: last run 실패 표시" "last run: failed" "$("$T" info "$BRK")"
@@ -166,6 +155,8 @@ has "ls --roots --search: 제목 검색" "$SR" "$("$T" ls --roots --search "$TAG
 has "ls: 루트 목록에 내 세션" "$OPENCODE_SESSION_ID" "$(env -u OPENCODE_SESSION_ID "$T" ls --roots --limit 100)"
 has "whoami" "me    : $OPENCODE_SESSION_ID" "$("$T" whoami)"
 "$T" jobs "$A" >/dev/null 2>&1 && ok "jobs: 정상" || bad "jobs: 정상" "에러"
+fails "send: 빈 sid" $T send "" "text"
+fails "read: 빈 sid" $T read ""
 fails "send: 빈 텍스트" $T send "$A" ""
 fails "notify: 빈 텍스트" $T notify "$A" ""
 fails "say: 빈 텍스트" $T say "$A" ""
