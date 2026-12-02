@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 1.6.3
+version: 1.6.4
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -273,7 +273,7 @@ if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
     `timeout` 은 셸 함수를 못 돌린다. `team.sh` 가 이걸 전부 처리하니 되도록 `team.sh` 를 써라.
     `--model`·`--agent`·`--cwd` 도 생성 전에 검증한다(모르는 모델로 세션이 조용히 만들어지는 사고 방지).
     **플래그 파서 공통**: `--k=v` 형식과 `--`(이후는 전부 위치 인자 — `-` 로 시작하는 텍스트를 보낼 때)를 지원하고, 모르는 플래그·초과 위치 인자·값 없는 옵션은 전부 에러다(조용히 버리지 않는다).
-    `--model` 검증은 `model.list` 가 비면(서버가 `--standalone`/stdio) `opencode models` 로 대신한다 — 그래도 실패하면 `TEAM_API_FLAGS=--standalone` 을 준다. `stop` 은 중단이 안 됐으면(로딩 중 교착) exit 1·`--force` 가 kill.
+    `--model` 검증은 `model.list` 가 비면(서버가 `--standalone`/stdio) `opencode models` 로 대신한다 — 그래도 실패하면 `TEAM_API_FLAGS=--standalone` 을 준다. `stop` 은 중단이 안 됐으면(로딩 중 교착) exit 1 — 지우려면 `kill`.
     **`python3` 이 없으면 `team.sh` 는 시작에서 명확히 끊는다**(`TEAM_PYTHON` 으로 경로 지정) — 전엔 파싱이 조용히 빈 값이 돼 `say` 가 빈 오류로 죽었다.
     **`opencode` 는 zsh PATH 에 없는 경우가 많다** (`~/.local/bin` 은 bash 로그인 셸에만 잡힘).
     `team.sh` 는 `OC_BIN` 을 스스로 해소하므로, 직접 호출이 필요하면 먼저 `OC_BIN` 을 export 하거나

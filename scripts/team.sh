@@ -529,7 +529,7 @@ for j in json.load(sys.stdin).get("data", []):
       && { echo "interrupted"; exit 0; }
     # 로딩 중(assistant 0·tokens 0)에는 interrupt 가 "대상 없음"을 돌려준다 — 성공 exit 0 으로 보고하면 사용자가 중단됐다고 믿는다(#51).
     if api session.get --param "sessionID=${POS[0]}" | "$PY" -c 'import json,sys; t = json.load(sys.stdin)["data"].get("time", {}); sys.exit(0 if t.get("busy") and not t.get("idle") else 1)' 2>/dev/null; then
-      [ -z "${OPTS[--force]:-}" ] || { api session.remove --param "sessionID=${POS[0]}" >/dev/null; echo "loading 교착 — kill(세션 삭제)로 중단: ${POS[0]}"; exit 0; }
+      # 세션 삭제는 kill 의 역할이다 — --force 는 '자기 자신도 중단 허용'의 뜻 그대로(의미를 늘리지 않는다, 관리자 결정).
       echo "[team.sh] 로딩 중이라 중단할 수 없습니다(interrupt 대상 없음) — team.sh kill ${POS[0]} 로 세션을 지우거나 서버를 재시작하세요" >&2; exit 1
     fi
     echo "[team.sh] 중단할 실행이 없습니다(세션 idle)" >&2; exit 1
