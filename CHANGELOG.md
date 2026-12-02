@@ -6,6 +6,8 @@
   비어 있음이 일시적일 수 있다는 것은 동작 계약 안의 단순 재조회로 고칠 수 있어 채택. `model.list`/`agent.list` 가 비면 1초 간격으로 `TEAM_FETCH_TRIES`(기본 3)회까지 재조회한 뒤에만 판정한다.
   `agent.list` 빈 목록 경고 문구도 '서버 모드 탓' 단정 대신 재조회 수와 재시도 안내로. selftest 가짜 서버에 `FAKE_MODEL_LIST_EMPTY=N`/`FAKE_AGENT_EMPTY_FIRST=N`(처음 N회만 빈 목록) 모드와 유닛 3개.
   기본 358 · `--full` 421.
+- **#58**(같은 실행 중 들어온 후속 이슈) — 위 1.6.5 가 이미 고침. `read --tools` 의 상태 칸이 비는 원인이 json.awk `KI[]` 키 캐시 + `sval()` 의 문자열 key 동작이라,
+  그 두 도우미를 피해 `NK/NC` 로 metadata 를 찾고 같은 모양 도구 2개 유닛으로 고정.
 
 ## 1.6.5 — 2026-12-02
 
