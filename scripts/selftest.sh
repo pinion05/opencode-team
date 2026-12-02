@@ -1,25 +1,19 @@
 #!/usr/bin/env bash
-# selftest.sh — team.sh 회귀 테스트(엣지케이스 배터리). 토큰이 드는 검사는 저가 모델 1개 세션만 쓴다. python·jq 없이 돈다(파싱은 공용 JSON 라이브러리).
-# usage: bash scripts/selftest.sh [--full] [--model provider/model] [--keep]
-#   기본: 모델 호출 0 검사(즉시, 무료).  --full: 모델 호출 검사 포함(무료 라우터는 예산 소진 시 exit 2).
 set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)/team.sh"; SW="$(dirname "$T")/swarm.sh"; G="$(dirname "$T")/graph.sh"
-. "$(dirname "$T")/json.sh"   # 공용 JSON 라이브러리(jget/jlist/jcount) — 회귀 테스트도 python 없이 응답을 읽는다
-cd "$(dirname "$0")/.." || exit 1          # 상대경로 검사 기준
+. "$(dirname "$T")/json.sh"
+cd "$(dirname "$0")/.." || exit 1
 W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
-MODEL="${SELFTEST_MODEL:-$(TEAM_QUIET=1 "$T" model test 2>/dev/null)}"   # model.config 의 SELFTEST_MODEL (env/--model 이 우선)
+MODEL="${SELFTEST_MODEL:-$(TEAM_QUIET=1 "$T" model test 2>/dev/null)}"
 KEEP=0
-FULL=0   # 1 = 모델 호출 검사까지(응답·전달·병렬·스웜·아카이브). 기본은 모델 호출 0 검사만 — 무료 라우터 예산이 작아서(실측).
+FULL=0
 while [ $# -gt 0 ]; do case "$1" in --model) MODEL="$2"; shift 2;; --full) FULL=1; shift;; --keep) KEEP=1; shift;; *) echo "unknown $1"; exit 1;; esac; done
-# OC_BIN 해소: 환경값·PATH 를 존중한다. 전엔 'A || B && C' precedence 로 ~/.opencode/bin 이 있으면 무조건 덮어썼다(이슈 #22).
 OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
 if [ -z "$OC_BIN" ]; then for c in "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode" /usr/local/bin/opencode; do [ -x "$c" ] && OC_BIN="$c" && break; done; fi
 raw() { "$OC_BIN" api "$@" 2>/dev/null; }
-# 세션 밖(CI·도커·cron)에서도 돈다: 세션/설정이 있어야만 의미 있는 검사는 SKIP 으로 세고 실패로 세지 않는다(이슈 #8, #10).
 OPENCODE_SESSION_ID="${OPENCODE_SESSION_ID:-}"; SESS=1; [ -n "$OPENCODE_SESSION_ID" ] || SESS=0
 TAG="selftest_$(date +%s)_$$"; MADE=(); PASS=0; FAIL=0; SKIP=0
 skip() { SKIP=$((SKIP+1)); echo "SKIP  $1 — $2"; }
-# 프리플라이트: 기본 모델이 살아 있나. 무료 라우터 한도 소진은 회귀 실패(exit 1)가 아니라 exit 2 로 구분한다.
 [ "$FULL" = 1 ] || true
 if [ "$FULL" = 1 ]; then
 PF="$("$T" new "selftest preflight" --model "$MODEL" --agent general 2>&1)"; case "$PF" in ses_*) ;; *) echo "PREFLIGHT FAIL: 모델 세션 생성 불가 — $PF"; exit 2;; esac
@@ -38,7 +32,7 @@ cleanup() {
   echo "---- pass=$PASS fail=$FAIL skip=$SKIP$([ $SESS = 0 ] && echo ' (세션 밖: 세션 의존 검사는 건너뜀)')"; exit $(( FAIL > 0 ? 1 : 0 ))
 }
 trap cleanup EXIT
-LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }   # 서브셸에서 부르지 말 것(MADE 가 닿지 않음)
+LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }
 fails() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name" "expected non-zero exit"; else ok "$name"; fi; }
 idles() { local n; n="$(raw session.message.list --param "sessionID=$1" --param type=idle --param limit=50 | jcount .data 2>/dev/null)" || n=0; echo "$n"; }
 
@@ -52,7 +46,7 @@ X0=ses_doesnotexist0000000000
 has "parse: 모르는 플래그는 거절(#27)" "unknown flag --bogus" "$("$T" info "$X0" --bogus 2>&1)"
 has "parse: 초과 위치 인자는 거절(#27)" "위치 인자는 0~1 개" "$("$T" info "$X0" extra 2>&1)"
 has "parse: --k=v 형식(#27)" "opencode api session.message.list" "$("$T" read "$X0" --last=3 2>&1 | head -1)"
-has "parse: '--' 종결자(#28)" "session.prompt 실패" "$("$T" send -- "$X0" "-x" 2>&1 | head -1)"   # -- 뒤는 전부 위치 인자라 1개만 받아 usage 에러(플래그 오류가 아님)
+has "parse: '--' 종결자(#28)" "session.prompt 실패" "$("$T" send -- "$X0" "-x" 2>&1 | head -1)"
 fails "parse: --id 값 없음" $T send "$X0" x --id
 has "parse: 값 없는 플래그에 =값 은 거절(#47)" "값 없는 플래그" "$("$T" send "$X0" x --queue=0 2>&1)"
 has "parse: --k= 빈 값은 다음 토큰을 삼키지 않음(#48)" "--id 에 값이 필요" "$("$T" send "$X0" x --id= --queue 2>&1)"
@@ -117,7 +111,6 @@ TITLE='q"uo\te $HOME `x` ; rm -rf / — 한글 🚀'
 mk "$TITLE" "ses_${TAG}_a" || { bad "new" "생성 실패: $LAST"; exit 1; }; A=$LAST
 check "new: 지정한 id 로 생성" "ses_${TAG}_a" "$A"
 check "new: 특수문자 제목 보존" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
-# variant 검사는 variant 가 있는 모델로(기본 무료 라우터 big-pickle 은 variant 없음)
 VM="$("$T" model variant 2>/dev/null || true)"; [ -n "$VM" ] || VM="$MODEL"
 "$OC_BIN" models 2>/dev/null | grep -qxF -- "$VM" || VM="$MODEL"
 mk "variant" "ses_${TAG}_v" --model "${VM}#low"; V=$LAST
@@ -128,13 +121,13 @@ check "new: 같은 id 재호출 = 멱등" "$A" "$("$T" new "다른 제목" --id 
 check "new: 멱등 — 제목 안 바뀜" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
 
 echo "== 동일성 (API vs subagent 도구, 생성만 — 모델 호출 없음) =="
-jgetn() { local v; v="$(jget "$1" 2>/dev/null)" || { echo None; return; }; echo "$v"; }   # 없는 키는 None (예전 python 버전의 .get() 관례)
+jgetn() { local v; v="$(jget "$1" 2>/dev/null)" || { echo None; return; }; echo "$v"; }
 NP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api default","agent":"general"}' | jget .data.id); [ -n "$NP" ] && MADE+=("$NP")
 v=$(raw session.get --param "sessionID=$NP" | jgetn .data.model.id); check "API 자식: 모델 미지정 → 빈(실행 때 config 기본)" "None" "$v"
 v=$(raw session.get --param "sessionID=$NP" | jgetn .data.permissions); check "API 자식: 권한 미상속(키 없음)" "None" "$v"
 PP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api perms","agent":"general","permissions":[{"action":"browser","resource":"*","effect":"allow"}]}' | jget .data.id); [ -n "$PP" ] && MADE+=("$PP")
 v=$(raw session.get --param "sessionID=$PP" | jlist '.data.permissions[].effect' 2>/dev/null | paste -sd, -); check "API 자식: permissions 명시 → 반영" "allow" "$v"
-has "PATH 유실에도 OC_BIN 절대경로 해소" "id     :" "$(env PATH=/usr/bin:/bin "$T" info "$A" 2>&1 | head -1)"   # whoami 대신 info — 세션 밖에서도 된다
+has "PATH 유실에도 OC_BIN 절대경로 해소" "id     :" "$(env PATH=/usr/bin:/bin "$T" info "$A" 2>&1 | head -1)"
 
 echo "== 스웜 기본 (swarm.sh, 모델 호출 없음) =="
 SW="$(dirname "$T")/swarm.sh"; ST="st${TAG}"
@@ -172,10 +165,9 @@ if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
 has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 150)"
 check "wait: idle 즉시 반환" "idle" "$("$T" wait "$A" --timeout 20)"
-BIG="START-$(printf '가나다 \\"q\\" \\\\ $x 🚀%.0s' {1..1500})-END"   # ≈37KB, 따옴표·백슬래시·이모지 섞임(python 버전과 같은 문자열)
+BIG="START-$(printf '가나다 \\"q\\" \\\\ $x 🚀%.0s' {1..1500})-END"
 MID=$("$T" send "$A" "$BIG") && has "send: 30k 다중줄 텍스트" "steer" "$MID"
 "$T" wait "$A" --timeout 60 >/dev/null; has "read --all: 큰 텍스트 보존" "-END" "$("$T" read "$A" --all | head -c 400000)"
-# 모델이 "아무 말도 하지 마"를 가끔 어긴다(실측 2회 중 1회) — 순응 의존 검사는 최대 3회 재시도.
 for try in 1 2 3; do
   o=$("$T" say "$A" 'Run the shell command `pwd` and then say absolutely nothing. Do not output any text.' --timeout 60 2>&1); r=$?
   [ $r -eq 1 ] && break; sleep 1
@@ -198,7 +190,6 @@ n0=$(idles "$A")
 for i in 1 2 3 4 5; do "$T" send "$A" "STEER_$i: remember the word S$i ." >/dev/null; done
 "$T" wait "$A" --timeout 150 >/dev/null
 all=$("$T" read "$A" --all); for i in 1 2 3 4 5; do has "rapid steer: S$i 전달" "S$i" "$all"; done
-# 실행 수는 모델 속도에 달렸다(실측: 빠른 모델은 첫 steer 에 바로 답해 2번의 실행이 됨) — 경성 검사는 전달(위)만, 실행 수는 관측.
 echo "NOTE  rapid steer: $(( $(idles "$A") - n0 ))번의 실행으로 처리 (1 이면 한 실행에 합류, 2 여도 유실은 없음)"
 ot=$("$T" read "$A" --all --tools | grep -c '\[tool None\]'); [ "$ot" = 0 ] && ok "read --tools: 도구 이름이 None 이 아님(#13)" || bad "read --tools: 도구 이름이 None 이 아님(#13)" "$("$T" read "$A" --all --tools | grep '\[tool None\]' | head -1)"
 has "read --tools: 도구 이름 표시(#13)" "[tool shell]" "$("$T" read "$A" --all --tools)"
@@ -223,14 +214,13 @@ NID=$("$T" inbox "$A" | awk '{print $1}'); "$T" cancel "$A" "$NID" >/dev/null; c
 echo "== 병렬 · 타임아웃 · 중단 =="
 has "say: 직전 응답이 재출력되지 않음" "SOLO_B_OK" "$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 150)"
 o=$("$T" say "$A" 'Reply exactly: SOLO_B_OK' --timeout 150); [[ "$o" != *SOLO_B_OK* ]] && bad "say: 직전 응답이 재출력되지 않음" "$o" || ok "say: 직전 응답이 재출력되지 않음(2연속)"
-# 병렬 say 는 보장 대상이 아님(한 실행에 합쳐져 모델이 일부 요청을 누락 — 실측). 각 호출이 에러 없이 끝나는지만 본다.
 for i in 1 2 3; do ( "$T" say "$A" "Reply exactly: P${i}_OK" --timeout 150 >"$W/ot_p$i" 2>&1; echo $? >"$W/rc_p$i" ) & done; wait
 for i in 1 2 3; do [ "$(cat "$W/rc_p$i")" = 0 ] && [ -s "$W/ot_p$i" ] && ok "병렬 say ×3: 호출 $i 정상 종료" || bad "병렬 say ×3: 호출 $i 정상 종료" "rc=$(cat "$W/rc_p$i") out=[$(head -c 120 "$W/ot_p$i")]"; done
 n=0; for i in 1 2 3; do grep -q "P${i}_OK" "$W"/ot_p* && n=$((n+1)); done; echo "NOTE  병렬 say: 토큰 $n/3 이 응답에 보임 (3 미만이면 모델이 일부 요청을 누락한 것 — 세션당 say 는 직렬로)"
 "$T" send "$A" 'Run shell (timeout 60000): sleep 40; echo DONE . Then reply FINISHED.' >/dev/null; sleep 3
 o=$("$T" say "$A" 'Reply exactly: LATE' --timeout 4 2>&1); r=$?; [ $r -eq 124 ] && has "say: 실행 중 타임아웃 → exit 124" "아직 실행 중" "$o" || bad "say: 실행 중 타임아웃 → exit 124" "rc=$r out=[$o]"
 o=$("$T" wait "$A" --timeout 2 2>/dev/null); r=$?; [ $r -eq 124 ] && check "wait: 타임아웃 시 running 출력" "running" "$o" || bad "wait: 타임아웃 시 running 출력" "rc=$r out=[$o]"
-has "stop: 실행 중 세션 중단" "interrupted" "$("$T" stop "$A" 2>&1)"; sleep 1   # 응답 형태가 바뀌어도(불리언/객체) 중단 자체를 본다(#51)
+has "stop: 실행 중 세션 중단" "interrupted" "$("$T" stop "$A" 2>&1)"; sleep 1
 check "interrupt 후 대기 steer 는 inbox 에 남음" "1" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
 for m in $("$T" inbox "$A" | awk '{print $1}'); do "$T" cancel "$A" "$m" >/dev/null; done
 has "info: last run interrupted" "last run: interrupted" "$("$T" info "$A")"
@@ -284,9 +274,8 @@ if [ $SESS = 1 ]; then
 else
   has "세션 밖: whoami 는 명확히 거부" "OPENCODE_SESSION_ID 가 없습니다" "$("$T" whoami 2>&1)"
 fi
-# python·jq·node·perl 없는 PATH 로도 돈다 — 파싱은 전부 공용 awk 라이브러리라 설치 요구는 opencode CLI 하나다. 허용 도구만 심볼릭 링크로 모은 디렉터리를 PATH 로 준다.
 PB="$W/bin"; rm -rf "$PB"; mkdir -p "$PB"
-for c in bash env ln awk sed grep tr cut head tail sort paste wc date timeout mktemp od seq cat sleep dirname basename realpath find mkdir rm cp ls rmdir; do p="$(command -v "$c" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$PB/$c"; done   # ln 까지 있어야 이 목록 자체를 만들 수 있다(제한된 PATH 안에서 재실행해도 된다)
+for c in bash env ln awk sed grep tr cut head tail sort paste wc date timeout mktemp od seq cat sleep dirname basename realpath find mkdir rm cp ls rmdir; do p="$(command -v "$c" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$PB/$c"; done
 ln -s "$OC_BIN" "$PB/opencode"
 check "python 없는 PATH: python3·jq·node·perl 이 실제로 안 보인다" "" "$(env PATH="$PB" bash -c 'command -v python3 jq node perl' 2>/dev/null)"
 has "python 없는 PATH: model all" "swarm   :" "$(env PATH="$PB" "$T" model all 2>&1)"
@@ -294,7 +283,7 @@ has "python 없는 PATH: info" "title  : $TITLE" "$(env PATH="$PB" "$T" info "$A
 has "python 없는 PATH: ls --search" "ses_${TAG}_s" "$(env PATH="$PB" "$T" ls --roots --search "$TAG searchme" --limit 100 2>&1)"
 LAST="$(env PATH="$PB" "$T" new "nopython PATH 🚀 \"q\"" --id "ses_${TAG}_np" 2>&1)"; [[ "$LAST" == "ses_${TAG}_np" ]] && { MADE+=("$LAST"); ok "python 없는 PATH: new"; } || bad "python 없는 PATH: new" "$LAST"
 has "python 없는 PATH: new 한글·이모지·따옴표 제목 보존" "title  : nopython PATH 🚀 \"q\"" "$(env PATH="$PB" "$T" info "ses_${TAG}_np" 2>&1)"
-F="$W/fakest"; rm -rf "$F"; mkdir -p "$F"   # read·say 의 파서 경로는 가짜 서버로(모델 호출 없음)
+F="$W/fakest"; rm -rf "$F"; mkdir -p "$F"
 has "python 없는 PATH: read(가짜 서버)" "ACK results=0" "$(env PATH="$PB" OC_BIN="$(dirname "$T")/selftest_fake_opencode.sh" FAKE_STATE="$F" bash -c '"$0" new t --model p/m1 --id ses_np >/dev/null && "$0" send ses_np "hi" --id m1 >/dev/null && "$0" read ses_np' "$T" 2>&1)"
 has "say: --timeout 검증(이슈 #6)" "--timeout 은 1 이상의 정수" "$("$T" say "$A" x --timeout abc 2>&1)"
 fails "wait: --timeout 0" $T wait "$A" --timeout 0
@@ -306,7 +295,6 @@ fails "send: 빈 텍스트" $T send "$A" ""
 fails "notify: 빈 텍스트" $T notify "$A" ""
 fails "say: 빈 텍스트" $T say "$A" ""
 if [ "$FULL" = 1 ]; then
-  # opencode run 의 jsonl 스트림(한 줄 = JSON 문서)에서 첫 text 이벤트의 sessionID. JSON 이 아닌 줄은 건너뛴다.
   ARC=$(timeout 90 opencode run --archived --format json -m "$MODEL" 'Reply exactly: ARC' 2>/dev/null | while IFS= read -r l; do
     [ "$(jget .type 2>/dev/null <<<"$l")" = text ] && { jget .sessionID 2>/dev/null <<<"$l"; break; }; done); [ -n "$ARC" ] && MADE+=("$ARC")
 has "archived 세션에도 say 동작" "UNARCH_OK" "$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 150)"

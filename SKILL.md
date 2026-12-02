@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 2.0.0
+version: 2.0.1
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -44,7 +44,7 @@ $(dirname $T)/graph.sh plan g.spec && $(dirname $T)/graph.sh run g.spec   # run 
 |---|---|
 | **루트 세션** | TUI·데스크톱·CLI·API 로 만든 평범한 세션. `parentID` 없음. |
 | **자식 세션 = 서브에이전트** | `parentID` 가 있는 세션. `subagent` 도구도 내부적으로는 이걸 만든다. |
-| **자식의 보고** | 자식은 **실행이 끝날 때마다** 마지막 응답을 부모에게 `<background-result kind="subagent" sessionID=… state="completed">` 로 보내고 부모를 깨운다. 여러 라운드면 여러 번 온다. |
+| **자식의 보고** | 자식은 **실행이 끝날 때마다** 마지막 응답을 부모에게 `<background-result kind="subagent" sessionID=… state="completed">` 로 보내고 부모를 깨운다. 여러 라운드면 여러 번 온다. `state`: `completed` / `cancelled`(`interrupt`) / `error`(모델 불가 등: "Model unavailable: …"). |
 | **전송은 비동기** | `session.prompt` 는 **inbox 에 큐잉하고 즉시 반환**한다(실측 0.4초). 끝날 때까지 안 기다림. 기다리는 건 `wait` 또는 background-result. |
 | **delivery=steer (기본)** | 상대가 **실행 중**이면 지금 걸려 있는 도구 호출이 끝난 직후, 다음 모델 호출 전에 주입돼 **같은 실행 안에서** 처리된다. idle 이면 그냥 깨워 실행. |
 | **delivery=queue** | 상대의 **현재 실행이 완전히 끝난 뒤** 별도 실행으로 1건씩 전달. (실측: sleep 중 보낸 steer 는 +43.2s 에 주입, queue 는 +46.3s 에 별도 실행) |
@@ -58,7 +58,7 @@ $(dirname $T)/graph.sh plan g.spec && $(dirname $T)/graph.sh run g.spec   # run 
 
 | 통로 | 적합한 일 | 결과 회신 |
 |---|---|---|
-| **`subagent` 도구** (직접 호출) | 부모→자식 스폰. 한 블록에 여러 개 = 병렬. | 자동 (background-result) |
+| **`subagent` 도구** (직접 호출) | 부모→자식 스폰 — 시스템 프롬프트 참조. **상속 차이는 §3.** | 자동 (background-result) |
 | **`opencode api`** (shell, 또는 `team.sh`) | 사실상 전부: 생성·전송·대기·읽기·중단·삭제·모델/에이전트 지정·형제 통신 | 부모 있으면 자동, 없으면 `wait`+`read` |
 | **`opencode run`** CLI | 동기 1회성("물어보고 답 출력까지 블록") | stdout |
 | **`automation.create`** (Code Mode) | 예약·주기·MCP 이벤트에 맞춰 다른 세션에 프롬프트 | 그 세션에서 처리 |
@@ -66,22 +66,17 @@ $(dirname $T)/graph.sh plan g.spec && $(dirname $T)/graph.sh run g.spec   # run 
 `opencode api <operationId> --param k=v -d '<json>'` 이 기본형. 인증은 CLI 가 처리.
 전체 작업 목록은 `opencode api GET /openapi.json`.
 
-## 3. 서브에이전트 띄우고 결과 받기 (`subagent` 도구)
+## 3. `subagent` 도구 vs API 자식 — 다른 점만
 
-- `subagent(agent: general|explore, description: "제목", prompt: "…")` → 즉시 `sessionID` 반환, 결과는
-  `<background-result>` 로 자동 도착. **sleep/poll 금지.**
-- 새 자식은 **새 컨텍스트**다. 배경·제약·출력 형식을 프롬프트에 전부 싣는다.
-- **팔로업**: 같은 `sessionID` 로 다시 호출. 실행 중이면 **현재 실행에 합류**(steer 와 동일 — 실측:
-  sleep 중 보낸 팔로업이 sleep 끝난 직후 주입), 끝났으면 그 세션의 컨텍스트를 유지한 채 새 라운드.
-  **중간 보고만 남기고 끝난 워커**도 재스폰하지 말고 이렇게 "마무리 + 출력 형식"을 재지시(확보한 실측은 살리고
-  추가 작업 금지를 명시). 실행 중인지는 `team.sh info` 로 확인하고 보낸다.
+호출법·결과 수신·팔로업·depth limit 은 시스템 프롬프트의 `subagent` 도구 설명과 같다. **다른 건 만드는 경로다:**
+
 - **상속 차이 (실측)**: `subagent` 도구 자식은 부모의 모델·**부여 권한**을 상속한다. **API 자식(`session.create`)은
   상속이 없다** — 모델 미지정 시 빈 값으로 만들어져 실행 때 config 기본 모델로 돌아가고(부모 모델 아님), 권한은 `[]`.
   권한이 필요한 API 자식은 `permissions` 로 명시해 넘긴다. `kind=subagent` 잡 추적은 `subagent` 도구 호출에만 생긴다.
-- 결과의 `state`: `completed` / `cancelled`(`interrupt`) / `error`(모델 불가 등: "Model unavailable: …").
-- 자식 안에서 `subagent` 도구로 손자를 띄우는 건 기본적으로 막혀 있다:
-  `Subagent depth limit reached (1). Increase "experimental.subagent_depth"`.
-  **API 의 `parentID` 경로는 이 제한을 받지 않는다** (§6).
+- **중간 보고만 남기고 끝난 워커**는 재스폰하지 말고 같은 sessionID 로 "마무리 + 출력 형식"을 재지시(확보한 실측은 살리고
+  추가 작업 금지 명시). 실행 중인지는 `team.sh info` 로 확인하고 보낸다.
+- 자식 안에서 손자를 띄우는 건 `subagent` 도구의 depth limit(기본 1)에 걸린다. **API 의 `parentID` 경로는 이 제한을
+  받지 않는다** (§6.5).
 
 ## 4. 세션 생성
 
@@ -295,3 +290,4 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
 - 이 스킬은 스스로 성장합니다. 사용 중 불편·잘못된 정보·최적화 포인트가 있으면 **그 자리에서 gh 이슈로 올린다** (직접 수정·푸시 금지):
   `gh issue create -R pinion05/opencode-team --title "[스킬] …" --body "상황/기대/실측/제안"`. 실측은 `references/` 에.
 - 텍스트 다이어트: 설명을 늘리기보다 모순을 고치거나 전용 스크립트(`scripts/`)를 만든다. 수정했으면 `bash scripts/selftest.sh` 로 회귀 확인(세션 밖 CI·도커에서도 돈다 — 세션·설정 의존 검사는 `SKIP` 으로 세고 실패로 세지 않는다).
+- **스크립트에는 주석이 없다.** 주석은 코드가 바뀐 뒤에도 남아 거짓에 확신을 주기 때문에 2.0.1 에서 전부 지웠다. 이유·근거·실측은 커밋 메시지·CHANGELOG·이슈 코멘트로, 사용법은 `usage()` 로, 라이브러리 계약은 README 로.

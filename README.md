@@ -170,9 +170,16 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / cancel / ls / whoami / siblings / info / jobs / stop / kill / model` |
 | [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir` 인라인 청크 |
 | [`scripts/graph.sh`](scripts/graph.sh) | `plan / run` - 팬아웃/팬인 스펙 실행기. 워커는 루트 세션 → 메인에 중간 보고 없음 |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.sh`](scripts/selftest_unit.sh) · [`json.sh`](scripts/json.sh) · [`selftest_swarm.sh`](scripts/selftest_swarm.sh) | 회귀 - 기본 354검사(모델 호출 0, 약 50초, python 없이, 세션 밖에서도 가능) · `--full` 은 모델 호출 검사 포함(기본 모델은 `model.config`) / 유닛: say·read 본문 7 + 스웜 오케스트레이션·send 재시도 66 + 그래프 38(가짜 서버) |
+| [`scripts/json.sh`](scripts/json.sh) + [`json.awk`](scripts/json.awk) | 공용 JSON 라이브러리(POSIX awk, python·jq 불필요). 계약은 아래 |
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.sh`](scripts/selftest_unit.sh) · [`selftest_swarm.sh`](scripts/selftest_swarm.sh) · [`selftest_fake_opencode.sh`](scripts/selftest_fake_opencode.sh) | 회귀 - 기본 354검사(모델 호출 0, 약 50초, python 없이, 세션 밖에서도: 세션 의존 검사는 SKIP)
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
-| [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점) |
+| [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점). 키 설명은 아래 |
+
+**`json.sh` 계약** — 모든 함수는 stdin 에 JSON 문서 하나를 받는다. 빈 입력·공백만이면 조용히 exit 1(파이프 리더 계약 — 업스트림 에러는 이미 stderr 에 나왔다), 잘못된 JSON 이면 stderr 한 줄 + exit 2, 경로가 없으면 stderr 한 줄 + exit 1. `jget '경로'…`[-s 구분자] 스칼라 값을 원문 그대로(문자열은 디코딩, 숫자는 리터럴 — 큰 정수도 손실 없음) · `jlist` 매치마다 한 줄(`[]` = 그 아래 전부) · `jcount` 원소/키 수 · `jhas` 존재(exit 0/1) · `jtype` object|array|string|number|boolean|null · `jtable [경로]` 모든 스칼라를 경로`<TAB>`타입`<TAB>`값 으로 · `jrows '배열경로' 부분경로…` 원소마다 한 줄(TAB 구분, awk/sort 후처리용) · `jjson` 하위 트리의 json.dumps 모양 직렬화 · `jobj "k=v"…` 객체 조립(`$JMARK` 로 시작하는 값은 원본 JSON 을 검증만 하고 그대로) · `jrun '<awk 프로그램>' [인자…]` stdin 을 파싱한 뒤 프로그램 BEGIN 이 트리(`NT/NV/NN/NK/NC/ROOT/A[1..NARGS]`, 도우미 `jp/jc1/pyget/truthy/jstate/jser/cut8/fmt/stripws/vis/sval/num`) 와 인자를 읽는다 — 로직이 많은 명령(say/read/info/…)이 쓴다. 중복 키는 마지막 값(python 과 같다), `\uXXXX` 는 서러게이트 쌍 포함 UTF-8 로 디코딩. 바이트급 정규식은 리터럴로 쓰지 않는다(busybox awk 호환 — `sprintf("%c")` 로 만든다). 실행은 항상 `LC_ALL=C`.
+
+**`model.config` 키** — `SWARM_MODELS`(스웜 프리셋, 공백 구분, `spawn` 이 라운드로빈. 2종 이상 권장 — 행동 성격이 달라 상호 보완) · `SELFTEST_MODEL`(`selftest --full` 기본 모델. 무료 라우터는 예산이 작아 exit 2 로 구분) · `VARIANT_MODEL`(`#low` 등 variant 검사용. 비워 두면 그 검사 건너뜀) · `FREE_MODELS`(`swarm.sh models` 에 '무료' 로 표시할 목록) · `WORKER_MODEL`(`new --model` 생략 시 기본. **비워 두면 빈 모델로 만들어진다 — API 자식은 부모 모델을 상속하지 않는다**, 실측). 모델 id 는 `opencode models` 로 확인.
+
+**환경 변수** — `OC_BIN`(opencode 절대경로. PATH 가 깨져도 `team.sh` 가 스스로 해소하지만 직접 지정할 수 있다) · `TEAM_API_FLAGS`(`opencode api` 뒤에 붙일 플래그. 부모가 `--standalone`/stdio 로 돌면 사설 서비스 포트 충돌로 실패하니 `TEAM_API_FLAGS=--standalone`) · `TEAM_FETCH_TRIES`(`model.list`/`agent.list` 가 비면 1초 간격으로 재조회하는 횟수, 기본 3 — 기동 직후 잠깐 비는 구간을 '없음'으로 단정하지 않는다) · `TEAM_TIMEOUT`(API 호출 제한).
 
 ## 06 · 운영
 
@@ -184,6 +191,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 354개, 약 50초 (세션 없는 환경에서도: 세션 의존 검사는 SKIP)
 bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함, 기본 모델은 model.config 의 SELFTEST_MODEL
 SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
+bash scripts/selftest.sh --keep                                  # 검사용 세션·임시 파일을 지우지 않고 남긴다
 ```
 
 `session.*` API 가 바뀌었는지는 `opencode api GET /openapi.json` 으로 본다.

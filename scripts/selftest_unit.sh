@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# selftest_unit.sh — ① 공용 JSON 라이브러리(json.awk) 파서 배터리 ② team.sh 의 응답 로직 본문(SAY_AWK/READ_AWK/INFO_AWK …) 유닛 테스트. 모델 호출 없음.
-# usage: bash scripts/selftest_unit.sh <team.sh 경로>   → PASS/FAIL 줄 출력, 실패 시 exit 1 (KEEP=1 이면 작업 디렉터리를 남긴다)
-# 로직 본문은 team.sh 의 `NAME=' … '` 블록을 그대로 뽑아 쓴다(사본을 두지 않는다 — 테스트가 실제 코드를 시험한다).
 set -uo pipefail
 T="$(cd "$(dirname "$1")" && pwd)/team.sh"
 . "$(dirname "$T")/json.sh"
@@ -9,19 +6,19 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/opencode-selftest-unit.XXXXXX")"
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS + 1)); echo "PASS  $1"; }
 bad()  { FAIL=$((FAIL + 1)); echo "FAIL  $1 — $2"; }
-check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want=[$3] got=[$2]"; fi; }   # check <이름> <got> <want>
-rcout() {   # "rc|출력" — 끝에 x<rc> 표식을 붙였다 떼어 종료 코드를 함께 받는다. 끝 개행은 비교에서 빼고(바깥 $() 이 지운다) 내부 줄바꿈은 보존
+check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want=[$3] got=[$2]"; fi; }
+rcout() {
   local r; r="$( { "$@"; printf 'x%d' "$?"; } 2>"$W/.err")"; RC="${r##*x}"; OUT="${r%x*}"; OUT="${OUT%$'\n'}"; ERR="$(cat "$W/.err")"; printf '%s|%s' "$RC" "$OUT"
 }
 ms() { local s; s=$(date +%s%N); "$@" >/dev/null; echo $(( ($(date +%s%N) - s) / 1000000 )); }
-awk_var() {   # awk_var <NAME> <file> → `NAME='` 로 시작해 홀로 있는 `'` 줄로 끝나는 블록의 본문
+awk_var() {
   LC_ALL=C awk -v v="$1" -v q="'" '$0 == v "=" q { on = 1; next } on && $0 == q { exit } on' "$2"
 }
-runout() {   # runout <awk 변수명> <JSON 데이터> 인자… — team.sh 의 로직 본문을 '{"data": …}' 로 실행한 "rc|출력"
+runout() {
   local v="$1" data="$2"; shift 2
   printf '%s' "{\"data\":$data}" | rcout jrun "$(awk_var "$v" "$T")" "$@"
 }
-rawout() {   # rawout <awk 변수명> <JSON 원문> 인자… — 응답 전체를 그대로 준다(stop·whoami 처럼 data 로 감싸지 않은 shape 포함)
+rawout() {
   local v="$1" data="$2"; shift 2
   printf '%s' "$data" | rcout jrun "$(awk_var "$v" "$T")" "$@"
 }
@@ -109,7 +106,7 @@ check "say 본문: 폭 없는 공백만 → 텍스트 없음 3" "$(runout SAY_AW
 check "say 본문: 공백만 → 텍스트 없음 3" "$(runout SAY_AWK "$(base '" \n\t"')" "" 0)" $'3|'
 check "say 본문: 실패 → 1" "$(runout SAY_AWK '[{"time": {"created": 6}, "type": "idle", "outcome": "failed", "error": {"type": "x", "message": "m"}}]' "" 0)" $'1|run failed: x: m'
 check "say 본문: 중단 → 2" "$(runout SAY_AWK '[{"time": {"created": 6}, "type": "idle", "outcome": "interrupted"}]' "" 0)" $'2|run interrupted'
-OLD='{"id": "old", "time": {"created": 1}, "type": "assistant", "content": [{"type": "text", "text": "OLD"}]}'   # python 테스트의 [old] + base("NEW")
+OLD='{"id": "old", "time": {"created": 1}, "type": "assistant", "content": [{"type": "text", "text": "OLD"}]}'
 NEW="$(base '"NEW"' | sed 's/^\[//; s/\]$//')"
 check "say 본문: 앵커 이전 메시지 제외" "$(runout SAY_AWK "[$OLD,$NEW]" old 0)" $'0|NEW'
 check "say 본문: 앵커 다음부터(뒤에 아무것도 없음 → 3)" "$(runout SAY_AWK "[$OLD]" old 0)" $'3|'
@@ -164,8 +161,6 @@ rc=4'
 check "agent --cwd 본문: 없는 agent 사유·빈 목록 4" "$(printf '%s' '{"data": [{"id": "general"}]}' | jrun "$AGENT_CWD_AWK" explore /d 2>&1; echo "rc=$?"; printf '%s' '{"data": []}' | jrun "$AGENT_CWD_AWK" explore /d 2>&1; echo "rc=$?")" '--agent: explore 가 --cwd(/d) 의 에이전트 목록에 없습니다 (가능: general)
 rc=1
 rc=4'
-# #58: json.awk 의 KI[] 키 캐시가 같은 모양 객체가 반복되면 어긋나고, sval() 은 문자열 key 에서 빈 값을 준다.
-#   read --tools 가 metadata/exit 를 그 도우미로 읽으면 두 번째 도구부터 결과가 사라진다 — 실제 mawk 에서 나온 모양으로 확인한다.
 two='[{"time": {"created": 1}, "type": "assistant", "content": [{"type": "tool", "name": "a", "state": {"status": "completed", "input": {"command": "x"}, "content": [{"type": "text", "text": "OK1"}], "metadata": {"status": "completed", "exit": 0}}}, {"type": "tool", "name": "b", "state": {"status": "completed", "input": {"command": "y"}, "content": [{"type": "text", "text": "no dir"}, {"type": "text", "text": "Exit code: 2"}], "metadata": {"status": "completed", "exit": 2}}}]}]'
 want_two=$'0|--- assistant\n  [tool a] {"command": "x"} → completed exit 0: OK1\n  [tool b] {"command": "y"} → completed exit 2: no dir'
 check "read 본문: --tools 같은 모양 도구 2개 모두 상태·출력 표시(#58)" "$(runout READ_AWK "$two" last 1 1)" "$want_two"

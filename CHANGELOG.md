@@ -1,20 +1,23 @@
 # Changelog
 
-## 1.6.6 — 2026-12-02
+## 2.0.1 — 2026-12-02
 
-- **#59** 기동 직후 첫 `model.list` 가 잠깐(1~3초) 비는 구간에서 `new --model` 이 그 1회로 "provider 없음" 을 단정하던 것 — 호스트에서는 재현되지 않았으나(호스트는 즉시 87건)
-  비어 있음이 일시적일 수 있다는 것은 동작 계약 안의 단순 재조회로 고칠 수 있어 채택. `model.list`/`agent.list` 가 비면 1초 간격으로 `TEAM_FETCH_TRIES`(기본 3)회까지 재조회한 뒤에만 판정한다.
-  `agent.list` 빈 목록 경고 문구도 '서버 모드 탓' 단정 대신 재조회 수와 재시도 안내로. selftest 가짜 서버에 `FAKE_MODEL_LIST_EMPTY=N`/`FAKE_AGENT_EMPTY_FIRST=N`(처음 N회만 빈 목록) 모드와 유닛 3개.
-  기본 358 · `--full` 421.
-- **#58**(같은 실행 중 들어온 후속 이슈) — 위 1.6.5 가 이미 고침. `read --tools` 의 상태 칸이 비는 원인이 json.awk `KI[]` 키 캐시 + `sval()` 의 문자열 key 동작이라,
-  그 두 도우미를 피해 `NK/NC` 로 metadata 를 찾고 같은 모양 도구 2개 유닛으로 고정.
+- **주석 전면 제거**(관리자 결정 — 주석은 코드가 바뀐 뒤에도 남아 거짓에 확신을 준다). `scripts/*.sh`·`json.awk`·`model.config.example`·`.gitignore`
+  의 주석(줄 끝 주석·awk 블록 안 주석 포함)을 전부 지웠다. 이유·근거·실측은 커밋 메시지·CHANGELOG·이슈 코멘트에, 사용법은 `usage()` 에, 라이브러리 계약(`json.sh`·
+  `json.awk`)과 `model.config` 키·환경 변수(`OC_BIN`·`TEAM_API_FLAGS`·`TEAM_FETCH_TRIES`·`TEAM_TIMEOUT`)·selftest 플래그(`--keep`)는 README 로 옮겼다.
+  `swarm.sh`·`graph.sh` 의 usage 는 머리 주석 블록을 `sed` 로 출력하던 방식에서 `team.sh` 과 같은 heredoc 로 바꿨다(출력은 바이트 단위로 동일).
+  동작은 무변화를 원칙으로 검증: 유닛 89/89 원본과 동일, usage md5 동일, `bash -n` 전 통과.
+- **`read --tools` 가 도구 상태·exit·출력 첫 텍스트를 보여준다** (#58, 봇 처리): 원인은 json.awk `KI[]` 키 캐시가 같은 모양 `state` 객체가 반복되면
+  어긋나 `jc1(st,"metadata")` = -1 이 되고 `sval()` 은 문자열 key 에 빈 값을 주는 것 — 그 도우미 대신 `NK/NC` 로 metadata 를 찾는다.
+  실패한 도구도 `[tool shell] {…} → completed exit 2: ls: cannot access …` 로 보인다. 보고 중 "두 번째 도구부터 사라진다"는 부분은
+  HEAD 재현 결과 과장이었다(같은 모양 도구 2개에서도 정상 동작 — 유닛으로 고정).
+- **기동 직후 `model.list`/`agent.list` 가 잠깐 비는 구간을 재조회로 판정** (#59, 봇 처리): 비면 1초 간격으로 `TEAM_FETCH_TRIES`(기본 3)회 재조회한 뒤에만
+  'provider 없음'/'agent.list 비어 있음' 을 낸다. 가짜 서버에 `FAKE_MODEL_LIST_EMPTY=N`/`FAKE_AGENT_EMPTY_FIRST=N`.
+- **버전 정규화**: 자동 픽스 봇이 2.0.0 위에 1.6.5·1.6.6 을 올려 태그가 역행했다 — 두 태그를 지우고 이 변경(#58·#59 포함)을 2.0.1 하나로 묶는다.
+  `SKILL.md` version ↔ git 태그 ↔ CHANGELOG 를 다시 일치시켰다.
+- docs: SKILL.md §3 을 17줄에서 9줄로(호출법은 시스템 프롬프트에 있는 `subagent` 도구 설명과 같다 — 상속 차이·재지시·depth limit 예외만 남기고 번호는 유지),
+  §1 표에 `state` 값, §10 에 '스크립트에는 주석이 없다' 원칙.
 
-## 1.6.5 — 2026-12-02
-
-- **#58** `read --tools` 가 도구 인자만 보여주고 **출력(상태·exit·첫 텍스트 블록)** 을 빼던 것 — 호스트 재현 후 수정. 실패한 `ls` 도 인자만 남아
-  워커 실패를 감사할 수 없었다. 원인: json.awk `KI[]` 키 캐시가 같은 모양 `state` 객체가 반복되면 어긋나고(`jc1(st,"metadata")`=-1), `sval()` 은
-  문자열 key 에 빈 값을 준다 → 그 도우미 대신 `NK/NC` 로 metadata 를 찾아 `[tool shell] {…} → completed exit 2: ls: cannot access …` 로 보여 준다.
-  끝의 `Exit code: N` 줄은 `exit` 필드로 대신. metadata 가 없으면 인자만. selftest_unit 에 같은 모양 도구 2개 유닛. 기본 355 · `--full` 419.
 
 ## 2.0.0 — 2026-12-02
 

@@ -1,5 +1,4 @@
 .DS_Store
 *.swp
-# 개인 모델 설정 (model.config.example 를 복사해 쓴다)
 model.config
 .selftest-logs/

@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# team.sh — OpenCode 멀티세션/서브에이전트 헬퍼 (`opencode api` 래퍼)
-# 검증 환경: OpenCode v2.4.3 (2026-12). 서버 HTTP API 가 바뀌면 깨질 수 있다.
-# https://github.com/pinion05/opencode-team   (회귀 테스트: scripts/selftest.sh)
 set -euo pipefail
 
 usage() {
@@ -28,25 +25,18 @@ EOF
   exit 1
 }
 
-# 에러 출력 + exit 1. 메시지가 비면(업스트림 에러가 이미 출력된 경우) 조용히 종료.
 err() { [ -n "${1:-}" ] && echo "[team.sh] $*" >&2; exit 1; }
 
-# opencode 바이너리 해소: PATH 가 깨져도(~/.opencode/bin 누락, 실측 사고) 절대경로로 찾는다
 OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
 [ -n "$OC_BIN" ] || for c in "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode" /usr/local/bin/opencode; do
   [ -x "$c" ] && OC_BIN="$c" && break
 done
 [ -n "$OC_BIN" ] || { echo "[team.sh] opencode 바이너리를 못 찾음 (PATH, ~/.opencode/bin)" >&2; exit 1; }
-# 부모가 --standalone/--stdio 로 돌면 `opencode api` 가 사설 서비스 포트 충돌로 실패한다 — OC_BIN 을 래퍼로 바꾸는 대신
-# TEAM_API_FLAGS 로 `api` 뒤에 플래그를 붙인다(예: TEAM_API_FLAGS=--standalone). 이슈 #50
 API_FLAGS=(${TEAM_API_FLAGS:-})
-# 응답 파싱은 공용 JSON 라이브러리(scripts/json.sh → json.awk, POSIX awk)다 — python·jq·node 가 필요 없다. 빈 응답이면 조용히 1,
-# 잘못된 JSON 이면 stderr 한 줄로 끊는다(이슈 #7: 전엔 파싱 실패가 조용히 빈 값이 되어 say 재전송 같은 2차 사고가 났다).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/json.sh"
 
-# 모델 설정: 스킬 폴더의 model.config 가 유일한 지정 지점. 없으면 model.config.example (model 명령에서만 안내).
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cfg_load_silent() {   # model.config 만 (없으면 아무것도 안 함)
+cfg_load_silent() {
   [ -f "$SKILL_DIR/model.config" ] || return 0
   [ -z "${_CFG_SILENT:-}" ] || return 0; _CFG_SILENT=1
   set +u; . "$SKILL_DIR/model.config"; set -u
@@ -59,8 +49,7 @@ cfg_load() {
   fi
 }
 
-# opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout. TEAM_TIMEOUT(기본 30s) 초과 시 중단.
-api_try() {  # api 와 같지만 종료하지 않고 반환: 124=응답 없음, 1=에러(사유는 stderr 에 출력), 0=성공
+api_try() {
   local out rc=0
   out="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" api ${API_FLAGS[@]+"${API_FLAGS[@]}"} "$@" 2>&1)" || rc=$?
   if [ "$rc" -eq 124 ]; then echo "[team.sh] opencode api ${1:-} 응답 없음(${TEAM_TIMEOUT:-30}s)" >&2; return 124; fi
@@ -75,19 +64,14 @@ api() {
   [ "$rc" -eq 0 ] || exit 1
 }
 
-# 파이프 리더는 json.sh 의 jget/jrun: stdin JSON 이 비면(공백만이면) 조용히 exit 1 — 업스트림 에러는 이미 stderr 에 나와 있다.
-# jrun '<awk 로직>' 인자…: json.awk 가 파싱을 끝낸 뒤 로직의 BEGIN 이 트리(NV/NC/NN/jc1 등, 도우미는 json.awk 머리말)와 인자 A[1..] 를 읽는다.
-
-# 플래그 파서: POS=위치 인자, OPTS[--x]=값 (값 없는 플래그는 1). '--k=v' 형식과 옵션 종결자 '--'(이후는 전부 위치 인자)를 지원.
-#   parse_flags "값없는플래그 나열" "값플래그 나열" "$@" — 값 플래그 목록에 없는 --x 는 에러(조용히 버리지 않는다, 이슈 #27).
 POS=(); declare -A OPTS=()
-parse_flags() {  # parse_flags "<bools>" "<vals>" "$@"
+parse_flags() {
   local bools=" $1 " vals=" $2 " k v end=0; shift 2
   while [ $# -gt 0 ]; do
     if [ "$1" = "--" ] && [ "$end" = 0 ]; then end=1; shift; continue; fi
     if [ "$end" = 0 ] && [[ "$1" == --* ]]; then
       k="${1%%=*}"
-      if [[ "$1" == *=* ]]; then   # --k=v: 값은 '=' 뒤만 본다 — 다음 토큰을 값으로 삼키지 않는다(이슈 #48)
+      if [[ "$1" == *=* ]]; then
         v="${1#*=}"
         [ -n "$v" ] || err "$k 에 값이 필요합니다(--k= 처럼 비울 수 없다)"
         if [[ "$bools" == *" $k "* ]]; then err "$k 는 값 없는 플래그다 — 값을 줄 수 없다(이슈 #47)"
@@ -97,8 +81,6 @@ parse_flags() {  # parse_flags "<bools>" "<vals>" "$@"
       if [[ "$bools" == *" $k "* ]]; then OPTS["$k"]=1; shift; continue; fi
       if [[ "$vals" == *" $k "* ]]; then
         [ $# -ge 2 ] && [ -n "${2:-}" ] || err "$k 에 값이 필요합니다"
-        # 공백 형태의 값이 다음 플래그를 삼키면 그 플래그가 조용히 사라진다(이슈 #49: notify --label --no-resume → resume).
-        # '-' 로 시작하는 값은 --k=-x 처럼 '=' 형태로만 받는다(표준 getopt 동작).
         if [[ "${2:-}" == --?* ]]; then err "$k 에 값이 필요합니다 — '$2' 는 플래그로 보입니다. '-' 로 시작하는 값이면 $k=$2 형태로 주세요"; fi
         OPTS["$k"]="$2"; shift 2; continue
       fi
@@ -107,11 +89,10 @@ parse_flags() {  # parse_flags "<bools>" "<vals>" "$@"
     POS+=("$1"); shift
   done
 }
-argc() {  # argc <최소> <최대> — 초과 위치 인자는 조용히 버리지 않는다(이슈 #27)
+argc() {
   [ ${#POS[@]} -ge "$1" ] && [ ${#POS[@]} -le "$2" ] || err "위치 인자는 $1~$2 개인데 ${#POS[@]}개가 왔다 — 텍스트가 '-' 로 시작하면 앞에 -- 를 붙이세요"
 }
 
-# wait_idle <sid> <timeout> → 0: idle 도달, 124: 타임아웃(아직 실행 중)
 wait_idle() {
   local sid="$1" to="$2" rc=0
   timeout "$to" "$OC_BIN" api ${API_FLAGS[@]+"${API_FLAGS[@]}"} experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
@@ -119,22 +100,19 @@ wait_idle() {
   return $rc
 }
 
-# --model provider/model[#variant] → 검증된 Model.Ref JSON
 model_json() {
   local m="$1" p id v="" out src
   [[ "$m" == */* ]] || err "--model 은 provider/model[#variant] 형식: $m"
   p="${m%%/*}"; id="${m#*/}"
   if [[ "$id" == *"#"* ]]; then v="${id#*#}"; id="${id%%#*}"; fi
-  # 기동 직후 첫 model.list 가 잠깐 비는 구간이 있다(#59) — 1초로 바로 '없음'을 단정하지 않고 TEAM_FETCH_TRIES 회 재조회한다.
   local tries="${TEAM_FETCH_TRIES:-3}" n=0
   while :; do
     src="$(api_try model.list)" || err "model.list 실패 — 모델 검증을 못 했습니다: $src"
-    n="$(printf '%s' "$src" | jcount .data 2>/dev/null)" || n=0   # model.list 의 data 가 비었나(없어도 0)
+    n="$(printf '%s' "$src" | jcount .data 2>/dev/null)" || n=0
     [ "$n" != 0 ] || [ "$tries" -le 1 ] || { tries=$((tries - 1)); sleep 1; continue; }
     break
   done
   [ "$n" != 0 ] || {
-    # model.list 가 비는 환경이 있다(#50: --standalone/stdio 서버). 단발 조회를 믿지 않고 CLI(oc models) 목록으로 검증한다.
     local cli; cli="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" models ${API_FLAGS[@]+"${API_FLAGS[@]}"} 2>/dev/null || true)"
     [ -n "$cli" ] || err "--model: model.list 가 비어 있고 opencode models 도 응답 없음 — 서버 모드(--standalone/서비스 상태) 확인 후 다시 시도하세요"
     printf '%s\n' "$cli" | grep -qxF -- "$p/$id" || {
@@ -155,33 +133,26 @@ validate_agent() {
   local out rc=0 tries="${TEAM_FETCH_TRIES:-3}"
   while :; do
     rc=0; out="$(api agent.list | jrun "$AGENT_AWK" "$1" 2>&1)" || rc=$?
-    [ "$rc" -ne 4 ] || [ "$tries" -le 1 ] || { tries=$((tries - 1)); sleep 1; continue; }   # 기동 직후 빈 목록(#59) — 재조회
+    [ "$rc" -ne 4 ] || [ "$tries" -le 1 ] || { tries=$((tries - 1)); sleep 1; continue; }
     break
   done
   [ "$rc" -eq 0 ] && return 0
-  # 빈 목록은 환경 탓인 경우가 많다(#55: --standalone/stdio 서버는 agent.list 가 항상 0) — 거절 대신 경고하고 생성한다(AGENT_AWK 의 exit 4).
   [ "$rc" -eq 4 ] && { echo "[team.sh] agent.list 가 비어 있습니다(재조회 ${TEAM_FETCH_TRIES:-3}회) — --agent 검증을 건너뜁니다(기동 직후면 잠시 뒤 재시도)" >&2; return 0; }
   err "$out"
 }
 
-# 세션 id 위치 인자 검증 (빈 값 또는 ses_ 접두 아님). 한 줄 함수로 쓰면 bash 파서가 깨지므로(실측) 여러 줄로.
 guard_sid() {
   case "$1" in
     ses_*) return 0 ;;
   esac
   err "session id required (ses_...), got: [$1]"
 }
-guard_self() {  # $1 = 대상 세션 id
+guard_self() {
   if [ "$1" = "${OPENCODE_SESSION_ID:-}" ] && [ -z "${OPTS[--force]:-}" ]; then
     err "자기 자신($1)에게는 쓸 수 없습니다 — 현재 실행이 끊깁니다. 정 필요하면 --force"
   fi
 }
 
-# ── 응답 로직(awk). jrun "$X_AWK" 인자… : json.awk 가 stdin 을 파싱한 뒤 BEGIN 이 트리를 읽는다(텍스트를 두 번 인코딩하지 않는다).
-#    트리/도우미: NV NC NN jc1(노드,키) pyget(.get 의 print 모양·None) sval(값 또는 기본값) truthy num jstate jser cut8 fmt stripws vis — json.awk 머리말.
-#    유닛 테스트(selftest_unit.sh)가 아래 변수들을 team.sh 에서 그대로 뽑아 실행한다 — 형식 유지: NAME=' 로 시작해 홀로 있는 ' 줄로 끝난다.
-
-# 세션 목록: 자기(me) 빼고 id·상태·모델·제목(60자)
 SESSIONS_AWK='
 BEGIN {
     me = A[1]
@@ -196,18 +167,17 @@ BEGIN {
 }
 '
 
-# 앵커 메시지(A[1]) 이후의 메시지에서 추출(A[2] = 보낸 시각 ms). exit 0: assistant 텍스트 · 1: 실행 실패(사유 출력) · 2: 중단 · 3: 텍스트 없음
 SAY_AWK='
 BEGIN {
     anchor = A[1]; t0 = A[2] + 0
     d = jc1(ROOT, "data"); n = 0
-    if (d >= 0 && NT[d] == "array") for (i = 1; i <= NN[d]; i++) { m = NC[d, i]; n++; IDX[n] = m; KEY[n] = num(jc1(jc1(m, "time"), "created")) }   # created 없으면 0
-    for (i = 2; i <= n; i++) { k = KEY[i]; v = IDX[i]; for (j = i - 1; j >= 1 && KEY[j] > k; j--) { KEY[j + 1] = KEY[j]; IDX[j + 1] = IDX[j] }; KEY[j + 1] = k; IDX[j + 1] = v }   # 안정 정렬(python sorted)
+    if (d >= 0 && NT[d] == "array") for (i = 1; i <= NN[d]; i++) { m = NC[d, i]; n++; IDX[n] = m; KEY[n] = num(jc1(jc1(m, "time"), "created")) }
+    for (i = 2; i <= n; i++) { k = KEY[i]; v = IDX[i]; for (j = i - 1; j >= 1 && KEY[j] > k; j--) { KEY[j + 1] = KEY[j]; IDX[j + 1] = IDX[j] }; KEY[j + 1] = k; IDX[j + 1] = v }
     found = 0; start = 1
-    if (anchor != "") for (i = 1; i <= n; i++) if (sval(jc1(IDX[i], "id"), "") == anchor) { found = 1; start = i + 1; break }   # 앵커가 목록에 있으면 그 다음부터
+    if (anchor != "") for (i = 1; i <= n; i++) if (sval(jc1(IDX[i], "id"), "") == anchor) { found = 1; start = i + 1; break }
     texts = 0; idle = -1
     for (i = start; i <= n; i++) {
-        if (!found && !(KEY[i] >= t0)) continue   # 앵커가 없으면 보낸 시각 이후의 메시지만
+        if (!found && !(KEY[i] >= t0)) continue
         m = IDX[i]; tv = sval(jc1(m, "type"), "")
         if (tv == "assistant") {
             c = jc1(m, "content")
@@ -221,11 +191,10 @@ BEGIN {
 }
 '
 
-# 대화 읽기: A[1] mode(last|all) · A[2] 마지막 N개 · A[3] 도구 포함(1/0)
 READ_AWK='
-function jmeta(st,   j) {   # state 의 metadata (json.awk 의 KI[] 키 캐시가 같은 모양 객체가 반복되면 어긋나 jc1 이 못 찾는다 — #58)
+function jmeta(st,   j) {
     if (st < 0 || NT[st] != "object") return -1
-    for (j = 1; j <= NN[st]; j++) if (NK[st, j] == "metadata") return NC[st, j]   # sval() 은 문자열 원소에서 빈 값을 준다(mawk)
+    for (j = 1; j <= NN[st]; j++) if (NK[st, j] == "metadata") return NC[st, j]
     return -1
 }
 BEGIN {
@@ -242,15 +211,14 @@ BEGIN {
             if (c >= 0 && NT[c] == "array") for (p = 1; p <= NN[c]; p++) {
                 part = NC[c, p]; pt = sval(jc1(part, "type"), "")
                 if (pt == "text") { tx = jc1(part, "text"); if (vis(sval(tx, ""))) PARTS[++parts] = stripws(sval(tx, "")) }
-                else if (tools && pt == "tool") {   # 필드는 name (구버전은 tool)
+                else if (tools && pt == "tool") {
                     nm = jc1(part, "name"); if (!truthy(nm)) nm = jc1(part, "tool")
                     inp = jc1(jc1(part, "state"), "input")
-                    ln = "  [tool " pyget(nm) "] " cut8(inp < 0 ? "null" : jser(inp), 160)   # json.dumps(input)[:160]
-                    # 도구 출력(실패 여부·내용 첫 줄)도 보여준다 — 결과 없는 대화는 워커 실패를 감사할 수 없다(#58)
+                    ln = "  [tool " pyget(nm) "] " cut8(inp < 0 ? "null" : jser(inp), 160)
                     so = jmeta(jc1(part, "state")); ex = pyget(jc1(so, "exit")); sc = jc1(so, "status")
                     if (truthy(sc)) ln = ln " → " pyget(sc)
                     if (ex != "None") ln = ln " exit " ex
-                    oc = jc1(jc1(part, "state"), "content"); yt = ""   # 출력 첫 텍스트 블록(끝의 "Exit code: N" 은 exit 필드로 이미 보인다)
+                    oc = jc1(jc1(part, "state"), "content"); yt = ""
                     if (oc >= 0 && NT[oc] == "array") for (y = 1; y <= NN[oc]; y++) { q = NC[oc, y]
                         if (sval(jc1(q, "type"), "") == "text" && vis(sval(jc1(q, "text"), ""))) { yt = sval(jc1(q, "text"), ""); break } }
                     if (vis(yt)) ln = ln ": " cut8(stripws(yt), 160)
@@ -270,7 +238,6 @@ BEGIN {
 }
 '
 
-# session.get .data → info 표시(로딩 교착 표기 #51)
 INFO_AWK='
 BEGIN {
     d = jc1(ROOT, "data"); m = jc1(d, "model"); tk = jc1(d, "tokens")
@@ -280,13 +247,12 @@ BEGIN {
     printf "agent  : %s | model: %s/%s | variant: %s\n", pyget(jc1(d, "agent")), sval(jc1(m, "providerID"), ""), sval(jc1(m, "id"), ""), pyget(jc1(m, "variant"))
     printf "cwd    : %s\n", pyget(jc1(jc1(d, "location"), "directory"))
     st = jstate(d)
-    if (st == "running" && !truthy(jc1(tk, "input"))) st = "loading(busy·tokens 0 — 교착 가능, #51)"   # busy 인데 입력 토큰 0 = 한 번도 안 돈 로딩 상태
+    if (st == "running" && !truthy(jc1(tk, "input"))) st = "loading(busy·tokens 0 — 교착 가능, #51)"
     printf "state  : %s\n", st
     printf "tokens : %s\n", (tk < 0 ? "null" : jser(tk))
 }
 '
 
-# info 둘째 호출: 마지막 idle 이벤트(outcome·error). 없으면 아무것도 안 찍는다. python 의 print("last run:", outcome, "— …") 와 같은 간격
 INFO_LAST_AWK='
 BEGIN {
     d = jc1(ROOT, "data")
@@ -297,7 +263,6 @@ BEGIN {
 }
 '
 
-# model.list 에서 --model provider/id[#variant] 검증 → Model.Ref JSON. 사유는 stderr + exit 1
 MODEL_AWK='
 BEGIN {
     SQ = sprintf("%c", 39); p = A[1]; id = A[2]; v = A[3]; ok = 0
@@ -312,7 +277,7 @@ BEGIN {
     }
     if (hit < 0) {
         if (ns == 0) { printf "--model: provider 없음: %s\n", p > "/dev/stderr"; exit 1 }
-        for (i = 2; i <= ni; i++) { k = IDS[i]; for (j = i - 1; j >= 1 && IDS[j] > k; j--) IDS[j + 1] = IDS[j]; IDS[j + 1] = k }   # sorted(집합)
+        for (i = 2; i <= ni; i++) { k = IDS[i]; for (j = i - 1; j >= 1 && IDS[j] > k; j--) IDS[j + 1] = IDS[j]; IDS[j + 1] = k }
         out = ""; for (i = 1; i <= ni && i <= 30; i++) if (i == 1 || IDS[i] != IDS[i - 1]) out = out (out == "" ? "" : ", ") IDS[i]
         printf "--model: %s/%s 없음 — 이 provider 의 모델: %s\n", p, id, out > "/dev/stderr"; exit 1
     }
@@ -325,7 +290,6 @@ BEGIN {
 }
 '
 
-# agent.list 검증: 있으면 0 · 목록에 없으면 사유 + 1 · 목록이 비었으면 4(호출부가 경고로 넘긴다, #55)
 AGENT_AWK='
 BEGIN {
     d = jc1(ROOT, "data"); n = 0
@@ -336,7 +300,6 @@ BEGIN {
 }
 '
 
-# --cwd 로케이션의 agent.list 검증: 있으면 0 · 없으면 사유 + 1 · 빈 목록이면 4(원래 validate_agent 결과를 믿음)
 AGENT_CWD_AWK='
 BEGIN {
     d = jc1(ROOT, "data"); n = 0
@@ -347,7 +310,6 @@ BEGIN {
 }
 '
 
-# inbox: id type delivery | 텍스트(80자, 줄바꿈은 공백). payload.text 가 우선, 없으면 text
 INBOX_AWK='
 BEGIN {
     d = jc1(ROOT, "data")
@@ -360,7 +322,6 @@ BEGIN {
 }
 '
 
-# 백그라운드 잡: %-34s %-9s %-10s %-36s %s — 없는 값은 None, title 없으면 command(70자)
 JOBS_AWK='
 BEGIN {
     d = jc1(ROOT, "data")
@@ -372,7 +333,6 @@ BEGIN {
 }
 '
 
-# whoami: 내 id·부모(없으면 루트 표시)·제목
 WHOAMI_AWK='
 BEGIN {
     d = jc1(ROOT, "data"); if (d < 0) exit 1
@@ -382,27 +342,22 @@ BEGIN {
 }
 '
 
-# say 의 앵커: 보내기 직전의 마지막 메시지 id(없으면 빈 값)
 ANCHOR_AWK='
 BEGIN { d = jc1(ROOT, "data"); if (d >= 0 && NT[d] == "array" && NN[d] > 0) print sval(jc1(NC[d, 1], "id"), ""); exit 0 }
 '
 
-# wait: running/idle(data 없음은 exit 1)
 WAIT_AWK='
 BEGIN { d = jc1(ROOT, "data"); if (d < 0) exit 1; print jstate(d) }
 '
 
-# siblings: 부모 id(없으면 빈 값 → 루트)
 PARENT_AWK='
 BEGIN { d = jc1(ROOT, "data"); if (d < 0) exit 1; print sval(jc1(d, "parentID"), ""); exit 0 }
 '
 
-# stop ①: interrupt 응답(평면 {"interrupted":…} 또는 {"data":{…}} 래핑)의 interrupted 가 false 면 "false", 아니면 "ok"
 STOP_IC_AWK='
 BEGIN { r = ROOT; dd = jc1(r, "data"); if (dd >= 0) r = dd; v = jc1(r, "interrupted"); print (v >= 0 && NT[v] == "boolean" && NV[v] == "false") ? "false" : "ok"; exit 0 }
 '
 
-# stop ②: time.busy 인데 time.idle 없음(로딩 교착)이면 exit 0
 STOP_BUSY_AWK='
 BEGIN { t = jc1(jc1(ROOT, "data"), "time"); exit (truthy(jc1(t, "busy")) && !truthy(jc1(t, "idle"))) ? 0 : 1 }
 '
@@ -422,15 +377,14 @@ case "$cmd" in
     [ -z "${OPTS[--parent]:-}" ] || b+=("parentID=${OPTS[--parent]}")
     [ -z "$id" ] || b+=("id=$id")
     if [ -n "${OPTS[--cwd]:-}" ]; then
-      cw="${OPTS[--cwd]/#\~/$HOME}"   # ~ 확장. 상대경로는 현재 디렉터리 기준
+      cw="${OPTS[--cwd]/#\~/$HOME}"
       d="$(realpath -e -- "$cw" 2>/dev/null)" || err "--cwd: 디렉터리 없음: ${OPTS[--cwd]}"
       [ -d "$d" ] || err "--cwd: 디렉터리가 아님: $d"
       b+=("location=${JMARK}$(jobj "directory=$d")")
-      # agent.list 는 호출자 cwd 기준이라 --cwd 의 에이전트를 못 본다 — 로케이션을 실어 보낸다(이슈 #50).
       alc=0; agout="$(AGENT_LOC="$d" api agent.list --param "location[directory]=$d" | jrun "$AGENT_CWD_AWK" "${OPTS[--agent]:-general}" "$d")" || alc=$?
       [ "$alc" -eq 0 ] || [ "$alc" -eq 4 ] || err "$agout"
     fi
-    body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"   # 실패를 삼키면 -d "" 로 요청이 나간다(이슈 #30)
+    body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"
     api session.create -d "$body" | jget .data.id
     ;;
 
@@ -443,8 +397,6 @@ case "$cmd" in
     [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=${JMARK}false")
     [ -z "${OPTS[--id]:-}" ] || b+=("id=${OPTS[--id]}")
     body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"
-    # 응답 없음(30s)은 일과성 서버 정체가 많다(실측 2026-12-02: 같은 요청의 재전송이 0.2초에 성공).
-    # 재시도는 메시지 중복이 없는 --id 가 있을 때만 1회(TEAM_SEND_RETRY 로 횟수, 0=끔). --id 없이는 첫 실패로 종료.
     [[ "${TEAM_SEND_RETRY:-1}" =~ ^[0-9]+$ ]] || err "TEAM_SEND_RETRY 는 0 이상의 정수"
     tries=1; [ -z "${OPTS[--id]:-}" ] || tries=$(( ${TEAM_SEND_RETRY:-1} + 1 ))
     n=0
@@ -454,7 +406,7 @@ case "$cmd" in
       [ "$n" -lt "$tries" ] || err "opencode api session.prompt 응답 없음(${TEAM_TIMEOUT:-30}s) ×$n — team.sh info ${POS[0]} 로 확인한 뒤 같은 --id 로 재전송하세요(메시지 중복 없음)"
       echo "[team.sh] 응답 없음 — 재시도 $n/$((tries-1))" >&2
     done
-    [ "$rc" -eq 0 ] || exit 1   # api_try 가 사유를 출력했다
+    [ "$rc" -eq 0 ] || exit 1
     printf '%s\n' "$out" | jget -s ' ' .data.id .data.delivery
     ;;
 
@@ -476,11 +428,9 @@ case "$cmd" in
     guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
     [[ "$to" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $to"
-    # --queue 는 "현재 실행이 끝난 뒤" 전달이다 — 실행 중인 사이에 앵커를 잡으면 직전 실행의 응답까지 새 답으로 출력된다(이슈 #33).
     if [ -n "${OPTS[--queue]:-}" ]; then rc0=0; wait_idle "$sid" "$to" || rc0=$?
       [ "$rc0" -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s) — --queue 는 현재 실행이 끝난 뒤 보냅니다" >&2; exit 124; }; fi
     t0=$(( $(date +%s%3N) - 500 ))
-    # 앵커: 보내기 직전의 마지막 메시지 id. 이 뒤의 assistant 텍스트만 출력한다(직전 응답 재출력 방지).
     anchor="$(api session.message.list --param "sessionID=$sid" --param "order=desc" --param "limit=1" \
       | jrun "$ANCHOR_AWK")"
     try=0; maxtry="${TEAM_FREE_RETRY:-2}"
@@ -488,7 +438,6 @@ case "$cmd" in
     "$0" send "$sid" "${POS[1]}" $( [ -n "${OPTS[--queue]:-}" ] && echo --queue ) >/dev/null
     rc=0; wait_idle "$sid" "$to" || rc=$?
     res=0; out="$(api session.message.list --param "sessionID=$sid" --param "limit=200" | jrun "$SAY_AWK" "$anchor" "$t0")" || res=$?
-    # 사용 한도(free-limit / quota)는 잠시 후 풀린다 — 대기 후 재전송(새 메시지). TEAM_FREE_RETRY=0 이면 끔.
     if [ $res -eq 1 ] && [[ "$out" == *"provider.free-limit"* || "$out" == *"provider.quota"* ]] && [ "$maxtry" -gt "$try" ]; then
       try=$((try+1)); echo "[team.sh] 사용 한도 — ${TEAM_FREE_WAIT:-20}s 후 재시도 $try/$maxtry" >&2; sleep "${TEAM_FREE_WAIT:-20}"; continue
     fi
@@ -580,14 +529,10 @@ case "$cmd" in
     [ ${#POS[@]} -ge 1 ] || err "usage: stop <ses_id> [--force]"
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
-    ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}' 2>/dev/null)" || ic=''   # 실패 사유는 아래 세션 상태로 판단한다
-    # 응답 shape 이 환경마다 다르다: {"interrupted":true} 평면(실측 2.4.3) 또는 {"data":{"interrupted":…}} 래핑. interrupted=false 만 실패로 본다.
-    # ic 가 비었거나(호출 실패) JSON 이 아니면 "ok" — 실패 사유는 어차피 아래 세션 상태로 판단한다.
+    ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}' 2>/dev/null)" || ic=''
     [ "$(printf '%s' "$ic" | jrun "$STOP_IC_AWK" 2>/dev/null)" != false ] \
       && { echo "interrupted"; exit 0; }
-    # 로딩 중(assistant 0·tokens 0)에는 interrupt 가 "대상 없음"을 돌려준다 — 성공 exit 0 으로 보고하면 사용자가 중단됐다고 믿는다(#51).
     if api session.get --param "sessionID=${POS[0]}" | jrun "$STOP_BUSY_AWK" 2>/dev/null; then
-      # 세션 삭제는 kill 의 역할이다 — --force 는 '자기 자신도 중단 허용'의 뜻 그대로(의미를 늘리지 않는다, 관리자 결정).
       echo "[team.sh] 로딩 중이라 중단할 수 없습니다(interrupt 대상 없음) — team.sh kill ${POS[0]} 로 세션을 지우거나 서버를 재시작하세요" >&2; exit 1
     fi
     echo "[team.sh] 중단할 실행이 없습니다(세션 idle)" >&2; exit 1
