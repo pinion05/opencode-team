@@ -350,6 +350,13 @@ WAIT_AWK='
 BEGIN { d = jc1(ROOT, "data"); if (d < 0) exit 1; print jstate(d) }
 '
 
+SIG_AWK='
+BEGIN {
+    d = jc1(ROOT, "data"); t = jc1(d, "tokens")
+    printf "%s %s\n", pyget(jc1(jc1(d, "time"), "updated")), (t < 0 ? "none" : jser(t))
+}
+'
+
 PARENT_AWK='
 BEGIN { d = jc1(ROOT, "data"); if (d < 0) exit 1; print sval(jc1(d, "parentID"), ""); exit 0 }
 '
@@ -456,9 +463,18 @@ case "$cmd" in
     guard_sid "${POS[0]}"
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
     [[ "$to" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $to"
+    sig0="$(api session.get --param "sessionID=$sid" | jrun "$SIG_AWK")"
     rc=0; wait_idle "$sid" "$to" || rc=$?
-    api session.get --param "sessionID=$sid" | jrun "$WAIT_AWK"
-    [ $rc -eq 0 ] || { echo "[team.sh] timeout after ${to}s" >&2; exit 124; }
+    j="$(api session.get --param "sessionID=$sid")"
+    printf '%s\n' "$j" | jrun "$WAIT_AWK"
+    if [ $rc -ne 0 ]; then
+      if [ "$sig0" = "$(printf '%s\n' "$j" | jrun "$SIG_AWK")" ]; then
+        echo "[team.sh] timeout after ${to}s — ${to}s 동안 토큰 변화 없음(정지로 추정) → team.sh stop $sid 후 같은 세션에 재지시. 긴 도구 실행(빌드·테스트)을 시킨 중이면 계속 대기" >&2
+      else
+        echo "[team.sh] timeout after ${to}s — 진행 중(토큰 변화 있음), 다시 team.sh wait $sid" >&2
+      fi
+      exit 124
+    fi
     ;;
 
   read)

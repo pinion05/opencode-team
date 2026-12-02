@@ -149,6 +149,15 @@ check "say: 타임아웃이면 stdout 비우고 exit 124 — 실행 중 텍스�
 run FAKE_SAY_TO=ses_sayto "$T" say ses_sayto "Q2" --timeout 2
 check "say: 타임아웃 반복도 동일(#63)" "$RC $OUT" "124 "
 
+run FAKE_SAY_TO=ses_waitto FAKE_STUCK=ses_waitto "$T" new waitto --model p/m1 --id ses_waitto
+run FAKE_SAY_TO=ses_waitto "$T" wait ses_waitto --timeout 2
+check "wait: 타임아웃 stdout·rc 는 그대로(#61)" "$RC $OUT" "124 running"
+has "wait: 변화 없음 → 정지 추정·stop 안내(#61)" "토큰 변화 없음(정지로 추정) → team.sh stop ses_waitto" "$ERR"
+run FAKE_SAY_TO=ses_waitto FAKE_WAIT_PROGRESS=ses_waitto "$T" wait ses_waitto --timeout 2
+has "wait: 변화 있으면 진행 중(#61)" "진행 중(토큰 변화 있음)" "$ERR"
+run "$T" wait ses_waitto --timeout 2
+check "wait: 타임아웃이 아니면 안내 없음(#61)" "$RC $ERR" "0 "
+
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"

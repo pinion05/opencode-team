@@ -108,6 +108,7 @@ case "$op" in
     if [ -n "${P[wrap]:-}" ]; then printf '{"data": {"interrupted": %s}}\n' "$act"; else printf '{"interrupted": %s}\n' "$act"; fi ;;
   experimental.session.wait)
     need_sess; d="$(sdir "${P[sessionID]}")"
+    if hit FAKE_WAIT_PROGRESS "${P[sessionID]}"; then printf '%s' "$(( $(cat "$d/t_updated") + 5 ))" >"$d/t_updated"; fi
     if hit FAKE_SAY_TO "${P[sessionID]}"; then sleep 30; fi
     if [ "$(cat "$d/active")" = 1 ]; then printf '0' >"$d/active"; printf '3' >"$d/t_idle"; printf '0' >"$d/t_busy"; fi
     printf '{"data": {"ok": true}}\n' ;;
