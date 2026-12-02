@@ -9,6 +9,8 @@ usage:
     --cap N(기본 15, 워커 출력 줄 수 상한)  --models a,b  --agent general|explore  --max-parallel K(기본 25)
     --timeout S(기본 300, 워커 1개를 기다리는 한도 — 전체 시간은 노드·웨이브 수만큼 곱해진다)
     --keep(워커 세션을 안 지움. 기본은 완료 즉시 삭제 — 끝낸 워커에 사후 info/read/say 하려면 필요)  --quiet(최종 출력 대신 파일 경로만)  --work <dir>  --run-id NAME(기본: 시각_pid)
+    --dash[=PORT]                 run 진행을 노드 그래프로 로컬 HTTP 서버에 띄운다(기본 포트 4787, 점유 시 +1)
+    --dash-linger S               런 종료 후 대시보드 서버가 살아 있을 초(기본 600)
 spec: 한 줄에 <id> = <op> <입력…> "<지시>" [옵션]. 위에서부터 실행되므로 입력 노드가 먼저 와야 한다(전방 참조·순환 거절).
   split <파일> <N>        파일을 N 등분(빈 줄 경계) → 항목 N개      lines <파일>   비어 있지 않은 줄 = 항목(# 시작 줄 제외)
   file  <파일>            파일 전체 = 항목 1개
@@ -39,6 +41,7 @@ need() { [ -n "${1:-}" ] || err "$2 에 값이 필요합니다"; }
 CMD="$1"; shift
 [ "$CMD" = run ] || [ "$CMD" = plan ] || usage
 CAP=15; MODELS=""; AGENT=general; MAXP=25; TIMEOUT=300; KEEP=0; QUIET=0; WORK=""; SPEC=""; RID=""
+DASH=0; DPORT=4787; DLINGER=600
 pre=(); for a in "$@"; do case "$a" in --*=*) pre+=("${a%%=*}" "${a#*=}");; *) pre+=("$a");; esac; done; set -- "${pre[@]}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,12 +49,16 @@ while [ $# -gt 0 ]; do
     --max-parallel) need "${2:-}" "$1"; MAXP="$2"; shift 2;; --timeout) need "${2:-}" "$1"; TIMEOUT="$2"; shift 2;;
     --keep) KEEP=1; shift;; --quiet) QUIET=1; shift;; --work) need "${2:-}" "$1"; WORK="$2"; shift 2;;
     --run-id) need "${2:-}" "$1"; RID="$2"; shift 2;; --) shift; break;;
+    --dash) DASH=1; if [ -n "${2:-}" ] && [[ "$2" =~ ^[0-9]+$ ]]; then DPORT="$2"; shift; fi; shift;;
+    --dash-linger) need "${2:-}" "$1"; DLINGER="$2"; shift 2;;
     -*) err "unknown flag $1";; *) SPEC="$1"; shift;;
   esac
 done
 [ $# -eq 0 ] || err "위치 인자는 spec 파일 하나만: $*"
 [ -n "$SPEC" ] && [ -f "$SPEC" ] || err "usage: graph.sh $CMD <spec.txt>"
 for v in "$CAP" "$MAXP" "$TIMEOUT"; do [[ "$v" =~ ^[1-9][0-9]*$ ]] || err "--cap/--max-parallel/--timeout 은 1 이상의 정수: $v"; done
+[[ "$DPORT" =~ ^[0-9]+$ ]] && [ "$DPORT" -ge 1 ] && [ "$DPORT" -le 65535 ] || err "--dash 포트는 1–65535: $DPORT"
+[[ "$DLINGER" =~ ^[0-9]+$ ]] || err "--dash-linger 는 정수 초: $DLINGER"
 blank() { [[ "$1" =~ ^[[:space:]]*$ ]]; }
 fail() { FAILED+=("$1"); echo "[graph.sh] 실패: $1" >&2; }
 
@@ -207,25 +214,31 @@ launch() {
   local n0; n0="$(idles "$sid")"
   if ! e="$("$T" send "$sid" "$P" --id "msg_g${RUN}_${id}_${k}" 2>&1 >/dev/null)"; then fail "$id #$k 투입: $(head -n1 <<<"$e" | cut -c1-120)"; return 1; fi
   printf '%s' "$sid" > "$WORK/w/$id.$k.sid"; printf '%s' "$n0" > "$WORK/w/$id.$k.n0"
+  printf 'running' > "$WORK/w/$id.$k.st"
+  printf '%s' "$m" > "$WORK/w/$id.$k.model"
+  date +%s > "$WORK/w/$id.$k.t0"
 }
 collect() {
-  local id="$1" k="$2" sid n0 rc tries=0 out last tok
-  sid="$(cat "$WORK/w/$id.$k.sid")"; n0="$(cat "$WORK/w/$id.$k.n0")"
+  local id="$1" k="$2" sid n0 rc tries=0 out last tok t0 ms
+  sid="$(cat "$WORK/w/$id.$k.sid")"; n0="$(cat "$WORK/w/$id.$k.n0")"; t0="$(cat "$WORK/w/$id.$k.t0" 2>/dev/null || echo 0)"
   while :; do
     rc=0; "$T" wait "$sid" --timeout "$TIMEOUT" >/dev/null 2>&1 || rc=$?
     if [ "$(idles "$sid")" -gt "$n0" ]; then break; fi
-    if [ "$rc" -ne 0 ]; then fail "$id #$k: ${TIMEOUT}s 안에 끝나지 않음"; return 1; fi
-    tries=$((tries + 1)); if [ "$tries" -ge 40 ]; then fail "$id #$k: 20s 가 지나도 실행이 시작되지 않음"; return 1; fi
+    if [ "$rc" -ne 0 ]; then fail "$id #$k: ${TIMEOUT}s 안에 끝나지 않음"; printf 'failed' > "$WORK/w/$id.$k.st"; ms=$(( $(date +%s) - t0 )); [ "$ms" -ge 0 ] || ms=0; printf '%s' "$((ms * 1000))" > "$WORK/w/$id.$k.ms"; return 1; fi
+    tries=$((tries + 1)); if [ "$tries" -ge 40 ]; then fail "$id #$k: 20s 가 지나도 실행이 시작되지 않음"; printf 'failed' > "$WORK/w/$id.$k.st"; ms=$(( $(date +%s) - t0 )); [ "$ms" -ge 0 ] || ms=0; printf '%s' "$((ms * 1000))" > "$WORK/w/$id.$k.ms"; return 1; fi
     sleep 0.5
   done
   last="$("$T" info "$sid" 2>/dev/null | sed -n 's/^last run: //p')"
-  case "$last" in failed*|interrupted*) fail "$id #$k: 워커 실행 실패 — ${last:0:120}"; return 1;; esac
+  case "$last" in failed*|interrupted*) fail "$id #$k: 워커 실행 실패 — ${last:0:120}"; printf 'failed' > "$WORK/w/$id.$k.st"; ms=$(( $(date +%s) - t0 )); [ "$ms" -ge 0 ] || ms=0; printf '%s' "$((ms * 1000))" > "$WORK/w/$id.$k.ms"; return 1;; esac
   out="$("$T" read "$sid" 2>/dev/null || true)"; out="${out#"--- assistant"$'\n'}"
-  if [ -z "$out" ]; then fail "$id #$k: 응답 텍스트 없음"; return 1; fi
+  if [ -z "$out" ]; then fail "$id #$k: 응답 텍스트 없음"; printf 'failed' > "$WORK/w/$id.$k.st"; ms=$(( $(date +%s) - t0 )); [ "$ms" -ge 0 ] || ms=0; printf '%s' "$((ms * 1000))" > "$WORK/w/$id.$k.ms"; return 1; fi
   printf '%s\n' "$out" > "$WORK/out/$id/$k.txt"
   CALLS=$((CALLS + 1))
   tok="$("$T" info "$sid" 2>/dev/null | sed -n 's/^tokens : //p')"
   [ -n "$tok" ] && TOKENS=$((TOKENS + "$(printf '%s' "$tok" | jtable 2>/dev/null | awk -F'\t' '$2 == "number" { s += $3 } END { printf "%d", s + 0 }' || echo 0)"))
+  ms=$(( $(date +%s) - t0 )); [ "$ms" -ge 0 ] || ms=0
+  printf 'done' > "$WORK/w/$id.$k.st"; printf '%s' "$((ms * 1000))" > "$WORK/w/$id.$k.ms"
+  [ -n "$tok" ] && printf '%s' "$(printf '%s' "$tok" | jtable 2>/dev/null | awk -F'\t' '$2 == "number" { s += $3 } END { printf "%d", s + 0 }' || echo 0)" > "$WORK/w/$id.$k.tok"
   if [ "$KEEP" = 0 ]; then "$T" kill "$sid" >/dev/null 2>&1 || true; fi
 }
 run_batch() {
@@ -271,6 +284,49 @@ if [ "$CMD" = run ]; then
   MODELS="${MODELS//$'\n'/ }"
   [ -n "$MODELS" ] || err "model.config 의 SWARM_MODELS 이 비어 있다 — team.sh model all 로 확인 또는 --models a,b"
 fi
+json_plan() {
+  local i nl="" nd="" w
+  for i in "${!N_ID[@]}"; do
+    nl=""
+    for w in ${N_IN[$i]}; do nl+=",\"$w\""; done
+    nd+=",$(jobj "id=${N_ID[$i]}" "op=${N_OP[$i]}" "label=$(node_label "$i")" "inputs=$JMARK[${nl:1}]")"
+  done
+  jobj "run=$RUN" "spec=$SPEC" "started=$JMARK$(date +%s)" "nodes=$JMARK[${nd:1}]"
+}
+node_label() {
+  local i="$1" op="${N_OP[$1]}"
+  local -a ins
+  case "$op" in
+    split|lines|file) printf '%s' "${N_IN[$i]}" ;;
+    map) printf '%s' "${N_PROMPT[$i]}" ;;
+    reduce) read -r -a ins <<<"${N_IN[$i]}"; printf '%s' "${ins[*]} → ${N_PROMPT[$i]}" ;;
+  esac
+}
+if [ "$CMD" = run ]; then
+  printf '%s\n' "$(json_plan)" > "$WORK/plan.json"
+  printf '%s\n' "$$" > "$WORK/graph.pid"
+fi
+if [ "$CMD" = run ] && [ "$DASH" = 1 ]; then
+  setsid bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dash.sh" serve "$WORK" --port "$DPORT" --linger "$DLINGER" >/dev/null 2>&1 &
+  DASH_SRV=$!
+  for ((i = 0; i < 30; i++)); do
+    [ -f "$WORK/dash.url" ] && break
+    kill -0 "$DASH_SRV" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ -f "$WORK/dash.url" ]; then
+    DASH_URL="$(cat "$WORK/dash.url")"
+    printf '%s\n' "[graph.sh] 대시보드 $DASH_URL — 이 주소를 사용자에게 그대로 전달하세요(브라우저는 열지 않습니다). 런 종료 후 ${DLINGER}초 뒤 서버는 스스로 종료됩니다."
+  else
+    wait "$DASH_SRV" 2>/dev/null; DASH_RC=$?
+    if [ "$DASH_RC" = 3 ]; then
+      DASH_NC=1
+      printf '%s\n' "[graph.sh] nc 가 없어 라이브 대시보드를 띄우지 못했다 — 종료 후 스냅샷: $WORK/dashboard.html (이 경로를 사용자에게 전달하세요)"
+    else
+      DASH_URL=""
+    fi
+  fi
+fi
 item_has() { [ -f "$WORK/out/$1/$2.txt" ] || [ -f "$WORK/items/$1/$2" ]; }
 item_get() { if [ -f "$WORK/out/$1/$2.txt" ]; then cat "$WORK/out/$1/$2.txt"; else cat "$WORK/items/$1/$2"; fi; }
 
@@ -303,12 +359,13 @@ for i in "${!N_ID[@]}"; do
           if [ "$(printf '%s' "$item" | wc -c)" -gt 60000 ]; then err "$id #$k: 항목이 너무 큼(>60KB) — split 을 더 잘게"; fi
           BK+=("$k"); BP+=("$(map_prompt "$prompt" "$k" "$total" "$item" "$cap")")
         done
+        printf '%s' "$total" > "$WORK/w/$id.total"
         run_batch "$id" "$cap" "$nm" "$agent"
       fi ;;
     reduce)
       group="$(node_opt "$opts" --group 0)"; M=0
       for s in "${ins[@]}"; do M=$((M + ${COUNT[$s]})); done
-      if [ "$M" -ge 1 ]; then :; elif [ "$CMD" = run ]; then fail "$id: 집계할 항목이 없다(상위 워커 전부 실패)"; COUNT[$id]=0; continue; else err "$id: 집계할 항목이 없다"; fi
+      if [ "$M" -ge 1 ]; then :; elif [ "$CMD" = run ]; then fail "$id: 집계할 항목이 없다(상위 워커 전부 실패)"; printf 'skip' > "$WORK/w/$id.skip"; COUNT[$id]=0; continue; else err "$id: 집계할 항목이 없다"; fi
       [ "$group" -gt 0 ] || group="$M"
       total=$(( (M + group - 1) / group )); COUNT[$id]=$total
       if [ "$CMD" = run ]; then
@@ -317,7 +374,7 @@ for i in "${!N_ID[@]}"; do
           if item_has "$s" "$k"; then AL+=("$s #$k"); AV+=("$(item_get "$s" "$k")"); else missing=$((missing + 1)); fi
         done; done
         if [ "$missing" -gt 0 ] && ! has_opt "$opts" --allow-partial; then
-          fail "$id: 입력 ${missing}/${M}개 없음(상위 워커 실패) — reduce 워커 $total개를 띄우지 않음(부분 진행은 --allow-partial)"; COUNT[$id]=0; continue
+          fail "$id: 입력 ${missing}/${M}개 없음(상위 워커 실패) — reduce 워커 $total개를 띄우지 않음(부분 진행은 --allow-partial)"; printf 'skip' > "$WORK/w/$id.skip"; COUNT[$id]=0; continue
         fi
         if [ "$missing" -gt 0 ]; then total=$(( (${#AL[@]} + group - 1) / group )); COUNT[$id]=$total; fi
         BK=(); BP=()
@@ -327,6 +384,7 @@ for i in "${!N_ID[@]}"; do
           if [ "$(printf '%s\n' "${RV[@]}" | wc -c)" -gt 60000 ]; then err "$id #$g: 집계 입력이 너무 큼(>60KB) — --group 으로 나누거나 앞 단계 --cap 을 줄여라"; fi
           BK+=("$g"); BP+=("$(reduce_prompt "$prompt" "$cap" "$( [ "$missing" -gt 0 ] && echo "$M" || echo "" )")")
         done
+        printf '%s' "$total" > "$WORK/w/$id.total"
         run_batch "$id" "$cap" "$nm" "$agent"
       fi ;;
   esac
@@ -364,7 +422,10 @@ for id in $sk; do
   if [ "$QUIET" = 0 ]; then printf '## %s (%s개)\n' "$id" "${COUNT[$id]}"; cat "$WORK/final/$id.txt"; fi
 done
 [ "$QUIET" = 1 ] && echo "최종 출력: $(for id in $sk; do printf '%s ' "$WORK/final/$id.txt"; done)$([ -z "$banner" ] || printf '(%s — %s)' "⚠ 실패 ${#FAILED[@]}개" "$WORK/failures.txt")"
+if [ ${#FAILED[@]} -gt 0 ]; then DSTAT=failed; else DSTAT=done; fi
+printf '%s\t%s\t%s\t%s\n' "$DSTAT" "$CALLS" "$TOKENS" "${#FAILED[@]}" > "$WORK/done"
+if [ "${DASH_NC:-0}" = 1 ]; then bash "$(cd "$(dirname "$0")" && pwd)/dash.sh" snapshot "$WORK" >/dev/null 2>&1 || true; fi
 [ ${#FAILED[@]} -eq 0 ] || { printf '  %s\n' "${FAILED[@]}" >&2; }
-echo "---- 그래프 $RUN: 노드 ${#N_ID[@]}개 · 워커 ${CALLS}회 호출 · 토큰 ≈${TOKENS} · 실패 ${#FAILED[@]} · ${SECONDS}s · 작업 디렉터리 $WORK"
+echo "---- 그래프 $RUN: 노드 ${#N_ID[@]}개 · 워커 ${CALLS}회 호출 · 토큰 ≈${TOKENS} · 실패 ${#FAILED[@]} · ${SECONDS}s · 작업 디렉터리 $WORK${DASH_URL:+ · 대시보드 $DASH_URL}"
 if [ "$KEEP" = 1 ] && [ ${#MADE[@]} -gt 0 ]; then echo "유지된 세션 ${#MADE[@]}: ${MADE[*]}"; fi
 [ ${#FAILED[@]} -eq 0 ]

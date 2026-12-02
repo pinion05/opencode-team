@@ -161,6 +161,12 @@ check "graph plan: 세션 안 생김" "$r0" "$("$T" ls --roots --search "[g:" --
 printf 'x = map nope "q"\n' > "$W/gbad.spec"; fails "graph plan: 정의 안 된 입력 노드" $G plan "$W/gbad.spec"
 fails "graph: 없는 spec" $G plan /nonexistent/spec.txt
 
+echo "== 대시보드 (dash-state · dash.sh · snapshot · plan --dash, 모델 호출 없음) =="
+dash_out="$(bash "$(dirname "$0")/selftest_dash.sh" "$(cd "$(dirname "$0")/.." && pwd)")"
+printf '%s\n' "$dash_out" | grep -vE '^== |^----'
+PASS=$((PASS + $(printf '%s\n' "$dash_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$dash_out" | grep -c '^FAIL'))); SKIP=$((SKIP + $(printf '%s\n' "$dash_out" | grep -c '^SKIP')))
+case "$dash_out" in *"---- pass="*" fail="*) ;; *) bad "selftest_dash: 마지막 줄(---- pass= fail= skip=)" "없음";; esac
+
 if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
 has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 150)"
