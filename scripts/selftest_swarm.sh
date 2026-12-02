@@ -162,6 +162,20 @@ run "$SW" spawn "$chunks" "$chunks" --dry-run --tag t9 --models p/m1 --parent se
 check "spawn: 위치 인자 2개 → 거절(앞 파일이 조용히 버려지지 않음, #67)" "$RC" 1; has "spawn: 파일 하나만 안내(#67)" "하나만" "$ERR"
 run "$SW" status t4 extra --parent ses_root
 check "status: 위치 인자 2개 → 거절(#67)" "$RC" 1
+run FAKE_JOB=ses_jobidle "$T" new jobidle --model p/m1 --id ses_jobidle
+run "$T" wait ses_jobidle
+run "$T" stop ses_jobidle
+check "stop: 모델 턴 없음 + 잡 실행 중 → rc 1(#68)" "$RC" 1
+has "stop: 남은 잡 안내(#68)" "띄워진 잡은 interrupt 로 안 끊긴다" "$ERR"; has "stop: 남은 잡 나열(#68)" "sleep 60; echo DONE" "$ERR"
+run FAKE_JOB=ses_jobrun FAKE_STUCK=ses_jobrun "$T" new jobrun --model p/m1 --id ses_jobrun
+run "$T" stop ses_jobrun
+check "stop: 로딩 중 + 잡 → rc 1(#68)" "$RC" 1; has "stop: 로딩 중에도 잡 나열(#68)" "sh_ses_jobrun" "$ERR"
+run FAKE_JOB=ses_jobact "$T" new jobact --model p/m1 --id ses_jobact
+run "$T" stop ses_jobact
+check "stop: interrupted 뒤에도 남은 잡 나열(#69)" "$RC $(tf "$(printf '%s' "$ERR" | grep -c 'sh_ses_jobact')") $(tf "$(printf '%s' "$OUT" | grep -c '^interrupted')")" "0 True True"
+run "$T" stop ses_fresh
+check "stop: 잡 없으면 잡 안내 없음(#68)" "$(tf "$(printf '%s' "$ERR" | grep -c '안 끊긴다')")" "False"
+
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"

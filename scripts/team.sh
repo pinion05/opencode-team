@@ -546,12 +546,15 @@ case "$cmd" in
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
     ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}' 2>/dev/null)" || ic=''
-    [ "$(printf '%s' "$ic" | jrun "$STOP_IC_AWK" 2>/dev/null)" != false ] \
-      && { echo "interrupted"; exit 0; }
-    if api session.get --param "sessionID=${POS[0]}" | jrun "$STOP_BUSY_AWK" 2>/dev/null; then
-      echo "[team.sh] 로딩 중이라 중단할 수 없습니다(interrupt 대상 없음) — team.sh kill ${POS[0]} 로 세션을 지우거나 서버를 재시작하세요" >&2; exit 1
+    if [ "$(printf '%s' "$ic" | jrun "$STOP_IC_AWK" 2>/dev/null)" != false ]; then echo "interrupted"; rcs=0
+    elif api session.get --param "sessionID=${POS[0]}" | jrun "$STOP_BUSY_AWK" 2>/dev/null; then
+      echo "[team.sh] 로딩 중이라 중단할 수 없습니다(interrupt 대상 없음) — team.sh kill ${POS[0]} 로 세션을 지우거나 서버를 재시작하세요" >&2; rcs=1
+    else
+      echo "[team.sh] 중단할 모델 턴이 없습니다(세션 idle)" >&2; rcs=1
     fi
-    echo "[team.sh] 중단할 실행이 없습니다(세션 idle)" >&2; exit 1
+    jb="$("$0" jobs "${POS[0]}" 2>/dev/null || true)"
+    [ -z "$jb" ] || { echo "[team.sh] 띄워진 잡은 interrupt 로 안 끊긴다(team.sh kill ${POS[0]} 으로 세션째 지우거나 기다림):" >&2; printf '%s\n' "$jb" >&2; }
+    exit $rcs
     ;;
 
   kill)

@@ -54,6 +54,7 @@ case "$op" in
     model="$(jjson .model 2>/dev/null <<<"$body")" || model=null; printf '%s' "$model" >"$d/model"
     printf '%s' "$id" >"$d/id"; printf '1' >"$d/t_created"; printf '1' >"$d/t_updated"; printf '1' >"$d/active"; : >"$d/msgs.jsonl"
     if hit FAKE_STUCK "$id"; then printf '2' >"$d/t_busy"; printf '0' >"$d/active"; fi
+    if hit FAKE_JOB "$id"; then printf '%s' "$(jobj "kind=shell" "id=sh_$id" "sessionID=$id" "status=running" "command=sleep 60; echo DONE")" >"$d/jobs"; fi
     printf '{"data": {"id": "%s"}}\n' "$id" ;;
   session.prompt)
     need_sess; sid="${P[sessionID]}"; d="$(sdir "$sid")"
@@ -106,6 +107,9 @@ case "$op" in
   session.interrupt)
     need_sess; d="$(sdir "${P[sessionID]}")"; act=false; [ "$(cat "$d/active")" = 1 ] && act=true
     if [ -n "${P[wrap]:-}" ]; then printf '{"data": {"interrupted": %s}}\n' "$act"; else printf '{"interrupted": %s}\n' "$act"; fi ;;
+  experimental.job.list)
+    need_sess; d="$(sdir "${P[sessionID]}")"
+    if [ -f "$d/jobs" ]; then printf '{"data": [%s]}\n' "$(cat "$d/jobs")"; else printf '{"data": []}\n'; fi ;;
   experimental.session.wait)
     need_sess; d="$(sdir "${P[sessionID]}")"
     if hit FAKE_WAIT_PROGRESS "${P[sessionID]}"; then printf '%s' "$(( $(cat "$d/t_updated") + 5 ))" >"$d/t_updated"; fi
