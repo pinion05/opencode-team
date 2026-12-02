@@ -276,7 +276,10 @@ echo "== 목록 · 검색 · 기타 =="
 mk "$TAG searchme" "ses_${TAG}_s"; SR=$LAST
 has "ls --roots --search: 제목 검색" "$SR" "$("$T" ls --roots --search "$TAG searchme" --limit 100)"
 if [ $SESS = 1 ]; then
-  has "ls: 루트 목록에 내 세션" "$OPENCODE_SESSION_ID" "$(env -u OPENCODE_SESSION_ID "$T" ls --roots --limit 100)"
+  roots="$(env -u OPENCODE_SESSION_ID "$T" ls --roots --limit 100)"
+  if [[ "$roots" != *"$OPENCODE_SESSION_ID"* ]] && [ "$(printf '%s\n' "$roots" | grep -c '^ses_')" -ge 100 ]; then
+    skip "ls: 루트 목록에 내 세션" "루트가 100개를 넘어 limit 안에 내 세션이 없다(공용 서버) — 더 넓은 목록은 --limit 으로"
+  else has "ls: 루트 목록에 내 세션" "$OPENCODE_SESSION_ID" "$roots"; fi
   has "whoami" "me    : $OPENCODE_SESSION_ID" "$("$T" whoami)"
 else
   has "세션 밖: whoami 는 명확히 거부" "OPENCODE_SESSION_ID 가 없습니다" "$("$T" whoami 2>&1)"
