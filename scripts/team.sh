@@ -40,9 +40,9 @@ done
 # 부모가 --standalone/--stdio 로 돌면 `opencode api` 가 사설 서비스 포트 충돌로 실패한다 — OC_BIN 을 래퍼로 바꾸는 대신
 # TEAM_API_FLAGS 로 `api` 뒤에 플래그를 붙인다(예: TEAM_API_FLAGS=--standalone). 이슈 #50
 API_FLAGS=(${TEAM_API_FLAGS:-})
-# 응답 파싱은 전부 python3 다. 없으면 조용히 빈 값이 되어 say 재전송 같은 2차 사고가 난다(이슈 #7) — 시작에서 명확히 끊는다.
-PY="${TEAM_PYTHON:-python3}"
-command -v "$PY" >/dev/null 2>&1 || { echo "[team.sh] python3 가 필요합니다(응답 파싱) — 설치하거나 TEAM_PYTHON 으로 경로를 지정하세요: $PY" >&2; exit 1; }
+# 응답 파싱은 공용 JSON 라이브러리(scripts/json.sh → json.awk, POSIX awk)다 — python·jq·node 가 필요 없다. 빈 응답이면 조용히 1,
+# 잘못된 JSON 이면 stderr 한 줄로 끊는다(이슈 #7: 전엔 파싱 실패가 조용히 빈 값이 되어 say 재전송 같은 2차 사고가 났다).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/json.sh"
 
 # 모델 설정: 스킬 폴더의 model.config 가 유일한 지정 지점. 없으면 model.config.example (model 명령에서만 안내).
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -75,34 +75,8 @@ api() {
   [ "$rc" -eq 0 ] || exit 1
 }
 
-# 파이프 리더: pyin '<python 본문>' [args...] — stdin JSON 으로 본문 실행. 빈 입력이면 조용히 1.
-pyin() {
-  "$PY" -c 'import io, sys
-body, args = sys.argv[1], sys.argv[2:]
-raw = sys.stdin.read()
-if not raw.strip():
-    sys.exit(1)
-sys.stdin = io.StringIO(raw)
-sys.argv = [sys.argv[0]] + args
-exec(body)' "$1" "${@:2}"
-}
-
-# 객체 조립: "key=value" 인자들을 JSON 객체로. 값이 프로세스별 무작위 토큰($JMARK)으로 시작하면 원본 JSON.
-#   예전엔 고정 접두사 "@json:" 이라 그걸로 시작하는 사용자 텍스트가 객체로 변조됐다(이슈 #30). 사용자 텍스트는 항상 문자열로 간다.
-JMARK="@json:$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n'):"
-jobj() {
-  JMARK="$JMARK" "$PY" - "$@" <<'PY'
-import json, os, sys
-out = {}
-mark = os.environ["JMARK"]
-for a in sys.argv[1:]:
-    if not a:
-        continue
-    k, _, v = a.partition("=")
-    out[k] = json.loads(v[len(mark):]) if v.startswith(mark) else v
-print(json.dumps(out, ensure_ascii=False))
-PY
-}
+# 파이프 리더는 json.sh 의 jget/jrun: stdin JSON 이 비면(공백만이면) 조용히 exit 1 — 업스트림 에러는 이미 stderr 에 나와 있다.
+# jrun '<awk 로직>' 인자…: json.awk 가 파싱을 끝낸 뒤 로직의 BEGIN 이 트리(NV/NC/NN/jc1 등, 도우미는 json.awk 머리말)와 인자 A[1..] 를 읽는다.
 
 # 플래그 파서: POS=위치 인자, OPTS[--x]=값 (값 없는 플래그는 1). '--k=v' 형식과 옵션 종결자 '--'(이후는 전부 위치 인자)를 지원.
 #   parse_flags "값없는플래그 나열" "값플래그 나열" "$@" — 값 플래그 목록에 없는 --x 는 에러(조용히 버리지 않는다, 이슈 #27).
@@ -152,7 +126,8 @@ model_json() {
   p="${m%%/*}"; id="${m#*/}"
   if [[ "$id" == *"#"* ]]; then v="${id#*#}"; id="${id%%#*}"; fi
   src="$(api_try model.list)" || err "model.list 실패 — 모델 검증을 못 했습니다: $src"
-  [ "$(printf '%s' "$src" | "$PY" -c 'import json,sys; print(len(json.load(sys.stdin).get("data", [])))' 2>/dev/null)" != 0 ] || {
+  local n=0; n="$(printf '%s' "$src" | jcount .data 2>/dev/null)" || n=0   # model.list 의 data 가 비었나(없어도 0)
+  [ "$n" != 0 ] || {
     # model.list 가 비는 환경이 있다(#50: --standalone/stdio 서버). 단발 조회를 믿지 않고 CLI(oc models) 목록으로 검증한다.
     local cli; cli="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" models ${API_FLAGS[@]+"${API_FLAGS[@]}"} 2>/dev/null || true)"
     [ -n "$cli" ] || err "--model: model.list 가 비어 있고 opencode models 도 응답 없음 — 서버 모드(--standalone/서비스 상태) 확인 후 다시 시도하세요"
@@ -166,41 +141,16 @@ model_json() {
     else printf '{"providerID": "%s", "id": "%s"}' "$p" "$id"; fi
     return 0
   }
-  out="$(printf '%s' "$src" | pyin '
-import json, sys
-p, i, v = sys.argv[1:4]
-data = json.load(sys.stdin).get("data", [])
-same = [x for x in data if x.get("providerID") == p]
-hit = [x for x in same if i in (x.get("id"), x.get("modelID"))]
-if not hit:
-    if not same:
-        sys.exit("--model: provider 없음: %s" % p)
-    ids = sorted({m for x in same for m in (x.get("id"), x.get("modelID")) if m})
-    sys.exit("--model: %s/%s 없음 — 이 provider 의 모델: %s" % (p, i, ", ".join(ids[:30])))
-if v:
-    vs = [x.get("id") for x in (hit[0].get("variants") or [])]
-    if v not in vs:
-        sys.exit("--model: variant #%s 없음 (가능: %s)" % (v, vs))
-    print(json.dumps({"providerID": p, "id": i, "variant": v}))
-else:
-    print(json.dumps({"providerID": p, "id": i}))
-' "$p" "$id" "$v" 2>&1)" || err "$out"
+  out="$(printf '%s' "$src" | jrun "$MODEL_AWK" "$p" "$id" "$v" 2>&1)" || err "$out"
   printf '%s' "$out"
 }
 
 validate_agent() {
   local out rc=0
-  out="$(api agent.list | pyin '
-import json, sys
-ids = [a["id"] for a in json.load(sys.stdin).get("data", [])]
-if sys.argv[1] not in ids:
-    sys.exit("agent 없음: %s (가능: %s)" % (sys.argv[1], ", ".join(ids)))
-' "$1" 2>&1)" || rc=$?
+  out="$(api agent.list | jrun "$AGENT_AWK" "$1" 2>&1)" || rc=$?
   [ "$rc" -eq 0 ] && return 0
-  # 빈 목록은 환경 탓인 경우가 많다(#55: --standalone/stdio 서버는 agent.list 가 항상 0) — 거절 대신 경고하고 생성한다.
-  if api agent.list | "$PY" -c 'import json,sys; sys.exit(0 if not json.load(sys.stdin).get("data") else 1)' 2>/dev/null; then
-    echo "[team.sh] agent.list 가 비어 있어 --agent 검증을 건너뜁니다 — 이 서버 모드에서는 장기 서버(opencode serve)·agents 설정을 확인하세요" >&2; return 0
-  fi
+  # 빈 목록은 환경 탓인 경우가 많다(#55: --standalone/stdio 서버는 agent.list 가 항상 0) — 거절 대신 경고하고 생성한다(AGENT_AWK 의 exit 4).
+  [ "$rc" -eq 4 ] && { echo "[team.sh] agent.list 가 비어 있어 --agent 검증을 건너뜁니다 — 이 서버 모드에서는 장기 서버(opencode serve)·agents 설정을 확인하세요" >&2; return 0; }
   err "$out"
 }
 
@@ -217,99 +167,220 @@ guard_self() {  # $1 = 대상 세션 id
   fi
 }
 
-SESSIONS_PY='
-import json, sys
-me = sys.argv[1]
-for s in json.load(sys.stdin).get("data", []):
-    if s.get("id") == me:
-        continue
-    t = s.get("time", {})
-    b, i = t.get("busy"), t.get("idle")
-    st = "running" if (b and (not i or b > i)) else "idle"
-    m = s.get("model") or {}
-    mid = (m.get("providerID") or "") + "/" + (m.get("id") or "")
-    print("%-36s %-8s %-28s %s" % (s.get("id"), st, mid, (s.get("title") or "")[:60]))
+# ── 응답 로직(awk). jrun "$X_AWK" 인자… : json.awk 가 stdin 을 파싱한 뒤 BEGIN 이 트리를 읽는다(텍스트를 두 번 인코딩하지 않는다).
+#    트리/도우미: NV NC NN jc1(노드,키) pyget(.get 의 print 모양·None) sval(값 또는 기본값) truthy num jstate jser cut8 fmt stripws vis — json.awk 머리말.
+#    유닛 테스트(selftest_unit.sh)가 아래 변수들을 team.sh 에서 그대로 뽑아 실행한다 — 형식 유지: NAME=' 로 시작해 홀로 있는 ' 줄로 끝난다.
+
+# 세션 목록: 자기(me) 빼고 id·상태·모델·제목(60자)
+SESSIONS_AWK='
+BEGIN {
+    me = A[1]
+    d = jc1(ROOT, "data")
+    if (d < 0 || NT[d] != "array") exit 0
+    for (i = 1; i <= NN[d]; i++) {
+        s = NC[d, i]; idn = jc1(s, "id")
+        if (idn >= 0 && NT[idn] == "string" && NV[idn] == me) continue
+        m = jc1(s, "model")
+        printf "%s %s %s %s\n", fmt(pyget(idn), 36), fmt(jstate(s), 8), fmt(sval(jc1(m, "providerID"), "") "/" sval(jc1(m, "id"), ""), 28), cut8(sval(jc1(s, "title"), ""), 60)
+    }
+}
 '
 
-# 앵커 메시지($1) 이후의 메시지에서 추출. exit 0: assistant 텍스트 · 1: 실행 실패(사유 출력) · 2: 중단 · 3: 텍스트 없음
-SAY_PY='
-import json, sys
-def vis(t):  # 보이지 않는 문자(폭 없는 공백·BOM)만 있는 답은 텍스트가 아니다
-    for c in "\u200b\u200c\u200d\ufeff\u2060":
-        t = (t or "").replace(c, "")
-    return bool(t.strip())
-anchor, t0 = sys.argv[1], int(sys.argv[2])
-ms = sorted(json.load(sys.stdin).get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
-if anchor and any(m.get("id") == anchor for m in ms):
-    ms = ms[[m.get("id") for m in ms].index(anchor) + 1:]
-else:
-    ms = [m for m in ms if m.get("time", {}).get("created", 0) >= t0]
-texts, idle = [], None
-for m in ms:
-    if m.get("type") == "assistant":
-        texts += [p["text"].strip() for p in m.get("content", []) if p.get("type") == "text" and vis(p.get("text"))]
-    elif m.get("type") == "idle":
-        idle = m
-if texts:
-    print("\n".join(texts)); sys.exit(0)
-if idle and idle.get("outcome") == "failed":
-    e = idle.get("error") or {}
-    print("run failed: %s: %s" % (e.get("type"), e.get("message"))); sys.exit(1)
-if idle and idle.get("outcome") == "interrupted":
-    print("run interrupted"); sys.exit(2)
-sys.exit(3)
+# 앵커 메시지(A[1]) 이후의 메시지에서 추출(A[2] = 보낸 시각 ms). exit 0: assistant 텍스트 · 1: 실행 실패(사유 출력) · 2: 중단 · 3: 텍스트 없음
+SAY_AWK='
+BEGIN {
+    anchor = A[1]; t0 = A[2] + 0
+    d = jc1(ROOT, "data"); n = 0
+    if (d >= 0 && NT[d] == "array") for (i = 1; i <= NN[d]; i++) { m = NC[d, i]; n++; IDX[n] = m; KEY[n] = num(jc1(jc1(m, "time"), "created")) }   # created 없으면 0
+    for (i = 2; i <= n; i++) { k = KEY[i]; v = IDX[i]; for (j = i - 1; j >= 1 && KEY[j] > k; j--) { KEY[j + 1] = KEY[j]; IDX[j + 1] = IDX[j] }; KEY[j + 1] = k; IDX[j + 1] = v }   # 안정 정렬(python sorted)
+    found = 0; start = 1
+    if (anchor != "") for (i = 1; i <= n; i++) if (sval(jc1(IDX[i], "id"), "") == anchor) { found = 1; start = i + 1; break }   # 앵커가 목록에 있으면 그 다음부터
+    texts = 0; idle = -1
+    for (i = start; i <= n; i++) {
+        if (!found && !(KEY[i] >= t0)) continue   # 앵커가 없으면 보낸 시각 이후의 메시지만
+        m = IDX[i]; tv = sval(jc1(m, "type"), "")
+        if (tv == "assistant") {
+            c = jc1(m, "content")
+            if (c >= 0 && NT[c] == "array") for (p = 1; p <= NN[c]; p++) { part = NC[c, p]; if (sval(jc1(part, "type"), "") == "text") { tx = jc1(part, "text"); if (vis(sval(tx, ""))) TXT[++texts] = stripws(sval(tx, "")) } }
+        } else if (tv == "idle") idle = m
+    }
+    if (texts) { out = TXT[1]; for (i = 2; i <= texts; i++) out = out "\n" TXT[i]; print out; exit 0 }
+    if (idle >= 0 && sval(jc1(idle, "outcome"), "") == "failed") { e = jc1(idle, "error"); printf "run failed: %s: %s\n", pyget(jc1(e, "type")), pyget(jc1(e, "message")); exit 1 }
+    if (idle >= 0 && sval(jc1(idle, "outcome"), "") == "interrupted") { print "run interrupted"; exit 2 }
+    exit 3
+}
 '
 
-READ_PY='
-import json, sys
-def vis(t):  # 보이지 않는 문자(폭 없는 공백·BOM)만 있는 답은 텍스트가 아니다
-    for c in "\u200b\u200c\u200d\ufeff\u2060":
-        t = (t or "").replace(c, "")
-    return bool(t.strip())
-mode, last, tools = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
-ms = sorted(json.load(sys.stdin).get("data", []), key=lambda m: m.get("time", {}).get("created", 0))
-out, idle = [], None
-for m in ms:
-    t = m.get("type")
-    if t == "user":
-        out.append(("user", m.get("text", "")))
-    elif t == "assistant":
-        parts = []
-        for p in m.get("content", []):
-            if p.get("type") == "text" and vis(p.get("text")):
-                parts.append(p["text"].strip())
-            elif tools and p.get("type") == "tool":
-                st = p.get("state", {})
-                parts.append("  [tool %s] %s" % (p.get("name") or p.get("tool"), json.dumps(st.get("input"), ensure_ascii=False)[:160]))   # 필드는 name (구버전은 tool)
-        if parts:
-            out.append(("assistant", "\n".join(parts)))
-    elif t == "idle":
-        idle = m
-if mode == "all":
-    for role, text in out:
-        print("--- %s\n%s" % (role, text))
-else:
-    for role, text in [o for o in out if o[0] == "assistant"][-last:]:
-        print("--- %s\n%s" % (role, text))
-if idle and idle.get("outcome") != "succeeded":
-    e = idle.get("error") or {}
-    print("[last run: %s%s]" % (idle.get("outcome"), (" — %s: %s" % (e.get("type"), e.get("message"))) if e else ""))
+# 대화 읽기: A[1] mode(last|all) · A[2] 마지막 N개 · A[3] 도구 포함(1/0)
+READ_AWK='
+BEGIN {
+    mode = A[1]; last = A[2] + 0; tools = (A[3] == "1")
+    d = jc1(ROOT, "data"); n = 0
+    if (d >= 0 && NT[d] == "array") for (i = 1; i <= NN[d]; i++) { m = NC[d, i]; n++; IDX[n] = m; KEY[n] = num(jc1(jc1(m, "time"), "created")) }
+    for (i = 2; i <= n; i++) { k = KEY[i]; v = IDX[i]; for (j = i - 1; j >= 1 && KEY[j] > k; j--) { KEY[j + 1] = KEY[j]; IDX[j + 1] = IDX[j] }; KEY[j + 1] = k; IDX[j + 1] = v }
+    no = 0; idle = -1
+    for (i = 1; i <= n; i++) {
+        m = IDX[i]; tv = sval(jc1(m, "type"), "")
+        if (tv == "user") { no++; ROLE[no] = "user"; TXT[no] = sval(jc1(m, "text"), "") }
+        else if (tv == "assistant") {
+            parts = 0; c = jc1(m, "content")
+            if (c >= 0 && NT[c] == "array") for (p = 1; p <= NN[c]; p++) {
+                part = NC[c, p]; pt = sval(jc1(part, "type"), "")
+                if (pt == "text") { tx = jc1(part, "text"); if (vis(sval(tx, ""))) PARTS[++parts] = stripws(sval(tx, "")) }
+                else if (tools && pt == "tool") {   # 필드는 name (구버전은 tool)
+                    nm = jc1(part, "name"); if (!truthy(nm)) nm = jc1(part, "tool")
+                    inp = jc1(jc1(part, "state"), "input")
+                    PARTS[++parts] = "  [tool " pyget(nm) "] " cut8(inp < 0 ? "null" : jser(inp), 160)   # json.dumps(input)[:160]
+                }
+            }
+            if (parts) { no++; ROLE[no] = "assistant"; TXT[no] = PARTS[1]; for (p = 2; p <= parts; p++) TXT[no] = TXT[no] "\n" PARTS[p] }
+        } else if (tv == "idle") idle = m
+    }
+    if (mode == "all") for (i = 1; i <= no; i++) printf "--- %s\n%s\n", ROLE[i], TXT[i]
+    else { na = 0; for (i = 1; i <= no; i++) if (ROLE[i] == "assistant") AS[++na] = i; for (i = (na - last > 0 ? na - last : 0) + 1; i <= na; i++) printf "--- %s\n%s\n", ROLE[AS[i]], TXT[AS[i]] }
+    if (idle >= 0 && sval(jc1(idle, "outcome"), "") != "succeeded") {
+        e = jc1(idle, "error"); es = ""
+        if (e >= 0 && NT[e] == "object" && NN[e] > 0) es = " — " pyget(jc1(e, "type")) ": " pyget(jc1(e, "message"))
+        printf "[last run: %s%s]\n", pyget(jc1(idle, "outcome")), es
+    }
+}
 '
 
-INFO_PY='
-import json, sys
-d = json.load(sys.stdin)["data"]
-t = d.get("time", {})
-b, i = t.get("busy"), t.get("idle")
-st = "running" if (b and (not i or b > i)) else "idle"
-m = d.get("model") or {}
-print("id     :", d.get("id"))
-print("parent :", d.get("parentID"))
-print("title  :", d.get("title"))
-print("agent  :", d.get("agent"), "| model:", (m.get("providerID") or "") + "/" + (m.get("id") or ""), "| variant:", m.get("variant"))
-print("cwd    :", (d.get("location") or {}).get("directory"))
-print("state  :", "loading(busy·tokens 0 — 교착 가능, #51)" if (b and (not i or b > i) and not d.get("tokens", {}).get("input")) else st)
-print("tokens :", json.dumps(d.get("tokens")))
+# session.get .data → info 표시(로딩 교착 표기 #51)
+INFO_AWK='
+BEGIN {
+    d = jc1(ROOT, "data"); m = jc1(d, "model"); tk = jc1(d, "tokens")
+    printf "id     : %s\n", pyget(jc1(d, "id"))
+    printf "parent : %s\n", pyget(jc1(d, "parentID"))
+    printf "title  : %s\n", pyget(jc1(d, "title"))
+    printf "agent  : %s | model: %s/%s | variant: %s\n", pyget(jc1(d, "agent")), sval(jc1(m, "providerID"), ""), sval(jc1(m, "id"), ""), pyget(jc1(m, "variant"))
+    printf "cwd    : %s\n", pyget(jc1(jc1(d, "location"), "directory"))
+    st = jstate(d)
+    if (st == "running" && !truthy(jc1(tk, "input"))) st = "loading(busy·tokens 0 — 교착 가능, #51)"   # busy 인데 입력 토큰 0 = 한 번도 안 돈 로딩 상태
+    printf "state  : %s\n", st
+    printf "tokens : %s\n", (tk < 0 ? "null" : jser(tk))
+}
+'
+
+# info 둘째 호출: 마지막 idle 이벤트(outcome·error). 없으면 아무것도 안 찍는다. python 의 print("last run:", outcome, "— …") 와 같은 간격
+INFO_LAST_AWK='
+BEGIN {
+    d = jc1(ROOT, "data")
+    if (d < 0 || NT[d] != "array" || NN[d] == 0) exit 0
+    m = NC[d, 1]; e = jc1(m, "error"); es = ""
+    if (e >= 0 && NT[e] == "object" && NN[e] > 0) es = "— " pyget(jc1(e, "type")) ": " pyget(jc1(e, "message"))
+    printf "last run: %s %s\n", pyget(jc1(m, "outcome")), es
+}
+'
+
+# model.list 에서 --model provider/id[#variant] 검증 → Model.Ref JSON. 사유는 stderr + exit 1
+MODEL_AWK='
+BEGIN {
+    SQ = sprintf("%c", 39); p = A[1]; id = A[2]; v = A[3]; ok = 0
+    d = jc1(ROOT, "data"); hit = -1; ns = 0; ni = 0
+    if (d >= 0 && NT[d] == "array") for (i = 1; i <= NN[d]; i++) {
+        x = NC[d, i]; pv = jc1(x, "providerID")
+        if (!(pv >= 0 && NT[pv] == "string" && NV[pv] == p)) continue
+        ns++; a = jc1(x, "id"); b = jc1(x, "modelID")
+        if (hit < 0 && ((a >= 0 && NV[a] == id) || (b >= 0 && NV[b] == id))) hit = x
+        if (a >= 0 && NV[a] != "") IDS[++ni] = NV[a]
+        if (b >= 0 && NV[b] != "") IDS[++ni] = NV[b]
+    }
+    if (hit < 0) {
+        if (ns == 0) { printf "--model: provider 없음: %s\n", p > "/dev/stderr"; exit 1 }
+        for (i = 2; i <= ni; i++) { k = IDS[i]; for (j = i - 1; j >= 1 && IDS[j] > k; j--) IDS[j + 1] = IDS[j]; IDS[j + 1] = k }   # sorted(집합)
+        out = ""; for (i = 1; i <= ni && i <= 30; i++) if (i == 1 || IDS[i] != IDS[i - 1]) out = out (out == "" ? "" : ", ") IDS[i]
+        printf "--model: %s/%s 없음 — 이 provider 의 모델: %s\n", p, id, out > "/dev/stderr"; exit 1
+    }
+    if (v != "") {
+        vs = jc1(hit, "variants"); vn = 0
+        if (vs >= 0 && NT[vs] == "array") for (i = 1; i <= NN[vs]; i++) { VID[++vn] = pyget(jc1(NC[vs, i], "id")); if (VID[vn] == v) ok = 1 }
+        if (!ok) { lst = "["; for (i = 1; i <= vn; i++) lst = lst (i > 1 ? ", " : "") (VID[i] == "None" ? "None" : SQ VID[i] SQ); printf "--model: variant #%s 없음 (가능: %s])\n", v, lst > "/dev/stderr"; exit 1 }
+        printf "{\"providerID\": \"%s\", \"id\": \"%s\", \"variant\": \"%s\"}\n", jesc(p, 1), jesc(id, 1), jesc(v, 1)
+    } else printf "{\"providerID\": \"%s\", \"id\": \"%s\"}\n", jesc(p, 1), jesc(id, 1)
+}
+'
+
+# agent.list 검증: 있으면 0 · 목록에 없으면 사유 + 1 · 목록이 비었으면 4(호출부가 경고로 넘긴다, #55)
+AGENT_AWK='
+BEGIN {
+    d = jc1(ROOT, "data"); n = 0
+    if (d >= 0 && NT[d] == "array") for (i = 1; i <= NN[d]; i++) { id = jc1(NC[d, i], "id"); if (id < 0) exit 1; n++; IDS[n] = NV[id]; if (NV[id] == A[1]) exit 0 }
+    if (n == 0) exit 4
+    out = ""; for (i = 1; i <= n; i++) out = out (i > 1 ? ", " : "") IDS[i]
+    printf "agent 없음: %s (가능: %s)\n", A[1], out > "/dev/stderr"; exit 1
+}
+'
+
+# --cwd 로케이션의 agent.list 검증: 있으면 0 · 없으면 사유 + 1 · 빈 목록이면 4(원래 validate_agent 결과를 믿음)
+AGENT_CWD_AWK='
+BEGIN {
+    d = jc1(ROOT, "data"); n = 0
+    if (d >= 0 && NT[d] == "array") for (i = 1; i <= NN[d]; i++) { id = jc1(NC[d, i], "id"); if (id < 0) exit 1; n++; IDS[n] = NV[id]; if (NV[id] == A[1]) exit 0 }
+    if (n == 0) exit 4
+    out = ""; for (i = 1; i <= n; i++) out = out (i > 1 ? ", " : "") IDS[i]
+    printf "%s\n", "--agent: " A[1] " 가 --cwd(" A[2] ") 의 에이전트 목록에 없습니다 (가능: " out ")" > "/dev/stderr"; exit 1
+}
+'
+
+# inbox: id type delivery | 텍스트(80자, 줄바꿈은 공백). payload.text 가 우선, 없으면 text
+INBOX_AWK='
+BEGIN {
+    d = jc1(ROOT, "data")
+    if (d < 0 || NT[d] != "array") exit 0
+    for (i = 1; i <= NN[d]; i++) {
+        x = NC[d, i]; tx = jc1(jc1(x, "payload"), "text"); if (!truthy(tx)) tx = jc1(x, "text")
+        txt = cut8(sval(tx, ""), 80); gsub(/\n/, " ", txt)
+        printf "%s %s %s | %s\n", pyget(jc1(x, "id")), pyget(jc1(x, "type")), pyget(jc1(x, "delivery")), txt
+    }
+}
+'
+
+# 백그라운드 잡: %-34s %-9s %-10s %-36s %s — 없는 값은 None, title 없으면 command(70자)
+JOBS_AWK='
+BEGIN {
+    d = jc1(ROOT, "data")
+    if (d < 0 || NT[d] != "array") exit 0
+    for (i = 1; i <= NN[d]; i++) {
+        j = NC[d, i]; ti = jc1(j, "title"); if (!truthy(ti)) ti = jc1(j, "command")
+        printf "%s %s %s %s %s\n", fmt(pyget(jc1(j, "id")), 34), fmt(pyget(jc1(j, "kind")), 9), fmt(pyget(jc1(j, "status")), 10), fmt(pyget(jc1(j, "sessionID")), 36), cut8(sval(ti, ""), 70)
+    }
+}
+'
+
+# whoami: 내 id·부모(없으면 루트 표시)·제목
+WHOAMI_AWK='
+BEGIN {
+    d = jc1(ROOT, "data"); if (d < 0) exit 1
+    printf "me    : %s\n", pyget(jc1(d, "id"))
+    printf "parent: %s\n", sval(jc1(d, "parentID"), "(root session)")
+    printf "title : %s\n", pyget(jc1(d, "title"))
+}
+'
+
+# say 의 앵커: 보내기 직전의 마지막 메시지 id(없으면 빈 값)
+ANCHOR_AWK='
+BEGIN { d = jc1(ROOT, "data"); if (d >= 0 && NT[d] == "array" && NN[d] > 0) print sval(jc1(NC[d, 1], "id"), ""); exit 0 }
+'
+
+# wait: running/idle(data 없음은 exit 1)
+WAIT_AWK='
+BEGIN { d = jc1(ROOT, "data"); if (d < 0) exit 1; print jstate(d) }
+'
+
+# siblings: 부모 id(없으면 빈 값 → 루트)
+PARENT_AWK='
+BEGIN { d = jc1(ROOT, "data"); if (d < 0) exit 1; print sval(jc1(d, "parentID"), ""); exit 0 }
+'
+
+# stop ①: interrupt 응답(평면 {"interrupted":…} 또는 {"data":{…}} 래핑)의 interrupted 가 false 면 "false", 아니면 "ok"
+STOP_IC_AWK='
+BEGIN { r = ROOT; dd = jc1(r, "data"); if (dd >= 0) r = dd; v = jc1(r, "interrupted"); print (v >= 0 && NT[v] == "boolean" && NV[v] == "false") ? "false" : "ok"; exit 0 }
+'
+
+# stop ②: time.busy 인데 time.idle 없음(로딩 교착)이면 exit 0
+STOP_BUSY_AWK='
+BEGIN { t = jc1(jc1(ROOT, "data"), "time"); exit (truthy(jc1(t, "busy")) && !truthy(jc1(t, "idle"))) ? 0 : 1 }
 '
 
 cmd="${1:-}"; [ -n "$cmd" ] || usage; shift
@@ -330,20 +401,13 @@ case "$cmd" in
       cw="${OPTS[--cwd]/#\~/$HOME}"   # ~ 확장. 상대경로는 현재 디렉터리 기준
       d="$(realpath -e -- "$cw" 2>/dev/null)" || err "--cwd: 디렉터리 없음: ${OPTS[--cwd]}"
       [ -d "$d" ] || err "--cwd: 디렉터리가 아님: $d"
-      b+=("location=${JMARK}$("$PY" -c 'import json,sys; print(json.dumps({"directory": sys.argv[1]}))' "$d")")
+      b+=("location=${JMARK}$(jobj "directory=$d")")
       # agent.list 는 호출자 cwd 기준이라 --cwd 의 에이전트를 못 본다 — 로케이션을 실어 보낸다(이슈 #50).
-      alc=0; agout="$(AGENT_LOC="$d" api agent.list --param "location[directory]=$d" | pyin '
-import json, os, sys
-ids = [a["id"] for a in json.load(sys.stdin).get("data", [])]
-if not ids:   # 빈 목록(파라미터 무시·로케이션 미등록) — 검증하지 않는다(원래 validate_agent 결과를 믿음)
-    sys.exit(4)
-if sys.argv[1] not in ids:
-    sys.exit("--agent: %s 가 --cwd(%s) 의 에이전트 목록에 없습니다 (가능: %s)" % (sys.argv[1], sys.argv[2], ", ".join(ids)))
-' "${OPTS[--agent]:-general}" "$d")" || alc=$?
+      alc=0; agout="$(AGENT_LOC="$d" api agent.list --param "location[directory]=$d" | jrun "$AGENT_CWD_AWK" "${OPTS[--agent]:-general}" "$d")" || alc=$?
       [ "$alc" -eq 0 ] || [ "$alc" -eq 4 ] || err "$agout"
     fi
     body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"   # 실패를 삼키면 -d "" 로 요청이 나간다(이슈 #30)
-    api session.create -d "$body" | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
+    api session.create -d "$body" | jget .data.id
     ;;
 
   send)
@@ -367,7 +431,7 @@ if sys.argv[1] not in ids:
       echo "[team.sh] 응답 없음 — 재시도 $n/$((tries-1))" >&2
     done
     [ "$rc" -eq 0 ] || exit 1   # api_try 가 사유를 출력했다
-    printf '%s\n' "$out" | pyin 'import json, sys; d = json.load(sys.stdin)["data"]; print(d["id"], d["delivery"])'
+    printf '%s\n' "$out" | jget -s ' ' .data.id .data.delivery
     ;;
 
   notify)
@@ -379,7 +443,7 @@ if sys.argv[1] not in ids:
     [ -z "${OPTS[--no-resume]:-}" ] || b+=("resume=${JMARK}false")
     body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"
     api session.synthetic --param "sessionID=${POS[0]}" -d "$body" \
-      | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
+      | jget .data.id
     ;;
 
   say)
@@ -394,12 +458,12 @@ if sys.argv[1] not in ids:
     t0=$(( $(date +%s%3N) - 500 ))
     # 앵커: 보내기 직전의 마지막 메시지 id. 이 뒤의 assistant 텍스트만 출력한다(직전 응답 재출력 방지).
     anchor="$(api session.message.list --param "sessionID=$sid" --param "order=desc" --param "limit=1" \
-      | pyin 'import json, sys; d = json.load(sys.stdin).get("data", []); print(d[0].get("id") if d else "")')"
+      | jrun "$ANCHOR_AWK")"
     try=0; maxtry="${TEAM_FREE_RETRY:-2}"
     while :; do
     "$0" send "$sid" "${POS[1]}" $( [ -n "${OPTS[--queue]:-}" ] && echo --queue ) >/dev/null
     rc=0; wait_idle "$sid" "$to" || rc=$?
-    res=0; out="$(api session.message.list --param "sessionID=$sid" --param "limit=200" | pyin "$SAY_PY" "$anchor" "$t0")" || res=$?
+    res=0; out="$(api session.message.list --param "sessionID=$sid" --param "limit=200" | jrun "$SAY_AWK" "$anchor" "$t0")" || res=$?
     # 사용 한도(free-limit / quota)는 잠시 후 풀린다 — 대기 후 재전송(새 메시지). TEAM_FREE_RETRY=0 이면 끔.
     if [ $res -eq 1 ] && [[ "$out" == *"provider.free-limit"* || "$out" == *"provider.quota"* ]] && [ "$maxtry" -gt "$try" ]; then
       try=$((try+1)); echo "[team.sh] 사용 한도 — ${TEAM_FREE_WAIT:-20}s 후 재시도 $try/$maxtry" >&2; sleep "${TEAM_FREE_WAIT:-20}"; continue
@@ -420,13 +484,7 @@ if sys.argv[1] not in ids:
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
     [[ "$to" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $to"
     rc=0; wait_idle "$sid" "$to" || rc=$?
-    api session.get --param "sessionID=$sid" | pyin '
-import json, sys
-d = json.load(sys.stdin)["data"]
-t = d.get("time", {})
-b, i = t.get("busy"), t.get("idle")
-print("running" if (b and (not i or b > i)) else "idle")
-'
+    api session.get --param "sessionID=$sid" | jrun "$WAIT_AWK"
     [ $rc -eq 0 ] || { echo "[team.sh] timeout after ${to}s" >&2; exit 124; }
     ;;
 
@@ -437,21 +495,14 @@ print("running" if (b and (not i or b > i)) else "idle")
     last="${OPTS[--last]:-1}"
     [[ "$last" =~ ^[1-9][0-9]*$ ]] || err "--last 는 1 이상의 정수: $last"
     api session.message.list --param "sessionID=${POS[0]}" --param "limit=200" \
-      | pyin "$READ_PY" "$([ -n "${OPTS[--all]:-}" ] && echo all || echo last)" "$last" "$([ -n "${OPTS[--tools]:-}" ] && echo 1 || echo 0)"
+      | jrun "$READ_AWK" "$([ -n "${OPTS[--all]:-}" ] && echo all || echo last)" "$last" "$([ -n "${OPTS[--tools]:-}" ] && echo 1 || echo 0)"
     ;;
 
   inbox)
     parse_flags "" "" "$@"; argc 1 1
     [ ${#POS[@]} -ge 1 ] || err "usage: inbox <ses_id>"
     guard_sid "${POS[0]}"
-    api session.inbox.list --param "sessionID=${POS[0]}" | pyin '
-import json, sys
-for x in json.load(sys.stdin).get("data", []):
-    p = x.get("payload") or {}
-    txt = (p.get("text") or x.get("text") or "")[:80].replace("\n", " ")
-    print(x["id"], x["type"], x.get("delivery"), "|", txt)
-'
-    ;;
+    api session.inbox.list --param "sessionID=${POS[0]}" | jrun "$INBOX_AWK"    ;;
 
   cancel)
     parse_flags "" "" "$@"; argc 2 2
@@ -467,29 +518,22 @@ for x in json.load(sys.stdin).get("data", []):
     else parent="$OPENCODE_SESSION_ID"; fi
     args=(--param "limit=${OPTS[--limit]:-50}" --param "parentID=$parent")
     [ -z "${OPTS[--search]:-}" ] || args+=(--param "search=${OPTS[--search]}")
-    api session.list "${args[@]}" | pyin "$SESSIONS_PY" ""
+    api session.list "${args[@]}" | jrun "$SESSIONS_AWK" ""
     ;;
 
   whoami)
     parse_flags "" "" "$@"; argc 0 0
     sid="${OPENCODE_SESSION_ID:-}"
     [ -n "$sid" ] || err "OPENCODE_SESSION_ID 가 없습니다 — OpenCode 세션 안에서 실행하세요"
-    api session.get --param "sessionID=$sid" | pyin '
-import json, sys
-d = json.load(sys.stdin)["data"]
-print("me    :", d.get("id"))
-print("parent:", d.get("parentID") or "(root session)")
-print("title :", d.get("title"))
-'
-    ;;
+    api session.get --param "sessionID=$sid" | jrun "$WHOAMI_AWK"    ;;
 
   siblings)
     parse_flags "" "" "$@"; argc 0 0
     me="${OPENCODE_SESSION_ID:-}"
     [ -n "$me" ] || err "OPENCODE_SESSION_ID 가 없습니다 — OpenCode 세션 안에서 실행하세요"
-    parent="$(api session.get --param "sessionID=$me" | pyin 'import json, sys; print(json.load(sys.stdin)["data"].get("parentID") or "")')"
+    parent="$(api session.get --param "sessionID=$me" | jrun "$PARENT_AWK")"
     [ -n "$parent" ] || { echo "(root session — no siblings)"; exit 0; }
-    api session.list --param "parentID=$parent" | pyin "$SESSIONS_PY" "$me"
+    api session.list --param "parentID=$parent" | jrun "$SESSIONS_AWK" "$me"
     ;;
 
   info)
@@ -497,26 +541,15 @@ print("title :", d.get("title"))
     sid="${POS[0]:-${OPENCODE_SESSION_ID:-}}"
     [ -n "$sid" ] || err "usage: info <ses_id>"
     guard_sid "$sid"
-    api session.get --param "sessionID=$sid" | pyin "$INFO_PY"
-    api session.message.list --param "sessionID=$sid" --param "type=idle" --param "limit=1" | pyin '
-import json, sys
-d = json.load(sys.stdin).get("data", [])
-if d:
-    m = d[0]; e = m.get("error") or {}
-    print("last run:", m.get("outcome"), ("— %s: %s" % (e.get("type"), e.get("message"))) if e else "")
-'
+    api session.get --param "sessionID=$sid" | jrun "$INFO_AWK"
+    api session.message.list --param "sessionID=$sid" --param "type=idle" --param "limit=1" | jrun "$INFO_LAST_AWK"
     ;;
 
   jobs)
     parse_flags "" "" "$@"; argc 0 1
     args=()
     [ -z "${POS[0]:-}" ] || { guard_sid "${POS[0]}"; args+=(--param "sessionID=${POS[0]}" --param "descendants=true"); }
-    api experimental.job.list "${args[@]}" | pyin '
-import json, sys
-for j in json.load(sys.stdin).get("data", []):
-    print("%-34s %-9s %-10s %-36s %s" % (str(j.get("id")), str(j.get("kind")), str(j.get("status")), str(j.get("sessionID")), str(j.get("title") or j.get("command") or "")[:70]))
-'
-    ;;
+    api experimental.job.list "${args[@]}" | jrun "$JOBS_AWK"    ;;
 
   stop)
     parse_flags "--force" "" "$@"; argc 1 1
@@ -525,10 +558,11 @@ for j in json.load(sys.stdin).get("data", []):
     guard_self "${POS[0]}"
     ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}' 2>/dev/null)" || ic=''   # 실패 사유는 아래 세션 상태로 판단한다
     # 응답 shape 이 환경마다 다르다: {"interrupted":true} 평면(실측 2.4.3) 또는 {"data":{"interrupted":…}} 래핑. interrupted=false 만 실패로 본다.
-    [ "$(printf '%s' "$ic" | "$PY" -c 'import json,sys; d = json.load(sys.stdin); d = d.get("data", d) if isinstance(d, dict) else {}; print("false" if isinstance(d, dict) and d.get("interrupted") is False else "ok")' 2>/dev/null)" != false ] \
+    # ic 가 비었거나(호출 실패) JSON 이 아니면 "ok" — 실패 사유는 어차피 아래 세션 상태로 판단한다.
+    [ "$(printf '%s' "$ic" | jrun "$STOP_IC_AWK" 2>/dev/null)" != false ] \
       && { echo "interrupted"; exit 0; }
     # 로딩 중(assistant 0·tokens 0)에는 interrupt 가 "대상 없음"을 돌려준다 — 성공 exit 0 으로 보고하면 사용자가 중단됐다고 믿는다(#51).
-    if api session.get --param "sessionID=${POS[0]}" | "$PY" -c 'import json,sys; t = json.load(sys.stdin)["data"].get("time", {}); sys.exit(0 if t.get("busy") and not t.get("idle") else 1)' 2>/dev/null; then
+    if api session.get --param "sessionID=${POS[0]}" | jrun "$STOP_BUSY_AWK" 2>/dev/null; then
       # 세션 삭제는 kill 의 역할이다 — --force 는 '자기 자신도 중단 허용'의 뜻 그대로(의미를 늘리지 않는다, 관리자 결정).
       echo "[team.sh] 로딩 중이라 중단할 수 없습니다(interrupt 대상 없음) — team.sh kill ${POS[0]} 로 세션을 지우거나 서버를 재시작하세요" >&2; exit 1
     fi
