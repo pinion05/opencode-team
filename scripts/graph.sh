@@ -2,7 +2,7 @@
 
 usage() {
   cat <<'EOF'
-  워커는 부모 없는 루트 세션 → 누구도 깨우지 않는다. 대기·수집·다음 단계 전달은 이 스크립트가 한다(모델이 오케스트레이션하지 않는다).
+  워커는 부모 없는 루트 세션(위치는 호출자 cwd) → 누구도 깨우지 않는다. 대기·수집·다음 단계 전달은 이 스크립트가 한다(모델이 오케스트레이션하지 않는다).
 usage:
   graph.sh run <spec.txt> [옵션]    실행. 끝나면 최종 노드(어느 노드의 입력도 아닌 것)의 출력을 찍는다. 실패가 있으면 exit 1
   graph.sh plan <spec.txt>          계획만: 노드별 항목 수·워커 수·최종 노드 표시(세션 안 생김)
@@ -209,7 +209,7 @@ model_pick() {
 launch() {
   local id="$1" k="$2" P="$3" m="$4" agent="$5" e
   local sid="ses_g${RUN}_${id}_${k}"
-  if ! e="$("$T" new "[g:$RUN] $id #$k" --model "$m" --agent "$agent" --id "$sid" 2>&1 >/dev/null)"; then fail "$id #$k 생성: $(head -n1 <<<"$e" | cut -c1-120)"; return 1; fi
+  if ! e="$("$T" new "[g:$RUN] $id #$k" --model "$m" --agent "$agent" --id "$sid" --cwd "$PWD" 2>&1 >/dev/null)"; then fail "$id #$k 생성: $(head -n1 <<<"$e" | cut -c1-120)"; return 1; fi
   MADE+=("$sid")
   local n0; n0="$(idles "$sid")"
   if ! e="$("$T" send "$sid" "$P" --id "msg_g${RUN}_${id}_${k}" 2>&1 >/dev/null)"; then fail "$id #$k 투입: $(head -n1 <<<"$e" | cut -c1-120)"; return 1; fi

@@ -249,6 +249,7 @@ check "graph run: 워커 8개 생성 후 전부 삭제" "$(creates_n t1) $(( $(s
 check "graph run: 워커는 전부 루트(부모 없음 → 누구도 깨우지 않음)" "$(cfield_all .parentID t1 | paste -sd' ')" "None None None None None None None None"
 check "graph run: 모델 라운드로빈(p/m2 는 각 노드의 짝수번)" "$(while IFS= read -r b; do [ "$(jget .id <<<"$(jjson .model <<<"$b")")" = m2 ] && jget .id <<<"$b"; done < <(creates t1) | LC_ALL=C sort | paste -sd' ')" "ses_gt1_mid_2 ses_gt1_rev_2 ses_gt1_s1_2"
 check "graph run: 워커 제목" "$(cfield_all .title t1 | head -n 1)" "[g:t1] final #1"
+check "graph run: 워커 cwd 는 호출자 cwd(#77)" "$(cfield_all .location.directory t1 | LC_ALL=C sort -u | paste -sd' ')" "$PWD"
 sid() { printf 'ses_gt1_%s_%d' "$1" "$2"; }
 pr() { prompt_last "ses_gt1_$1_$2"; }
 has "graph map: {{n}}/{{N}} 치환" "요약 2/3" "$(pr s1 2)"; has "graph map: #2 는 둘째 줄" "둘째 할 일" "$(pr s1 2)"
