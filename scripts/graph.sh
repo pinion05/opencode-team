@@ -263,7 +263,10 @@ reduce_prompt() {
   local i; printf '%s\n' "여러 워커의 결과를 통합하는 집계자입니다. 과업: $1"
   for ((i = 0; i < ${#RV[@]}; i++)); do printf '%s\n%s\n' "--- 결과 $((i + 1))/${#RV[@]} (${RL[$i]}) ---" "${RV[$i]}"; done
   printf '%s\n' "--- 끝 ---" "출력은 ${2}줄 이내로. 아래 결과만 근거로 삼을 것(도구 호출이 필요 없다). 출처가 중요하면 (결과 번호)를 붙일 것."
-  if [ -n "${3:-}" ] && [ "$3" -gt ${#RV[@]} ]; then printf '%s\n' "원래 입력 ${3}개 중 $(( ${3} - ${#RV[@]} ))개는 워커 실패로 빠져 있다 — 그 부분은 다루지 말고 내용을 지어내지 마라."; fi
+  if [ "${4:-0}" -gt 0 ]; then
+    printf '%s\n' "원래 입력 ${3}개 중 ${4}개는 워커 실패로 빠져 있다 — 그 부분은 다루지 말고 내용을 지어내지 마라."
+    if [ $(( ${3} - ${4} )) -gt ${#RV[@]} ]; then printf '%s\n' "살아남은 $(( ${3} - ${4} ))개는 여러 집계로 나뉘었고 이 집계는 그중 ${#RV[@]}개다 — 나머지는 빠진 것이 아니니 누락으로 언급하지 마라."; fi
+  fi
 }
 
 RUN="${RID:-g$(date +%m%d_%H%M%S)_$$}"
@@ -382,7 +385,7 @@ for i in "${!N_ID[@]}"; do
         for ((g = 1; g <= total; g++)); do
           RL=(); RV=(); for ((k = (g - 1) * group + 1; k <= g * group && k <= nal; k++)); do RL+=("${AL[$((k - 1))]}"); RV+=("${AV[$((k - 1))]}"); done
           if [ "$(printf '%s\n' "${RV[@]}" | wc -c)" -gt 60000 ]; then err "$id #$g: 집계 입력이 너무 큼(>60KB) — --group 으로 나누거나 앞 단계 --cap 을 줄여라"; fi
-          BK+=("$g"); BP+=("$(reduce_prompt "$prompt" "$cap" "$( [ "$missing" -gt 0 ] && echo "$M" || echo "" )")")
+          BK+=("$g"); BP+=("$(reduce_prompt "$prompt" "$cap" "$M" "$missing")")
         done
         printf '%s' "$total" > "$WORK/w/$id.total"
         run_batch "$id" "$cap" "$nm" "$agent"

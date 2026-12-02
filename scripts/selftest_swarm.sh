@@ -294,6 +294,14 @@ check "graph #52: exit 1(실패 보고)" "$RC" 1
 check "graph #52: 살아남은 2개는 그룹 1개로" "$(tf "$(prompt_n ses_gt7_mid_1)")" True
 m3="$(prompt_first ses_gt7_mid_1)"
 if [ -n "$m3" ]; then check "graph #52: 리듀서가 살아남은 2개(첫째·셋째)만 받음" "$(tf "$(printf '%s' "$m3" | grep -c 'ACK item: 첫째')") $(tf "$(printf '%s' "$m3" | grep -c 'ACK item: 셋째')")" "True True"; fi
+printf 'L = lines todo.txt\nM = map L "q"\nX = map L "q" --models p/no-such\nG = reduce M X "q" --group 2 --allow-partial\n' >"$spec"
+run "$G" run "$spec" --work "${gw}m" --models p/m1 --run-id t9 --keep
+g1="$(prompt_last ses_gt9_G_1)"; g2="$(prompt_last ses_gt9_G_2)"
+has "graph #84: 누락 수는 실제 누락(3)이다 — 다른 그룹에 간 항목을 누락으로 세지 않는다" "원래 입력 6개 중 3개는 워커 실패로" "$g1"
+has "graph #84: 그룹 쪼개기 안내(살아남은 3 중 이 집계 2)" "살아남은 3개는 여러 집계로 나뉘었고 이 집계는 그중 2개다" "$g1"
+has "graph #84: 두 번째 그룹도 같은 누락 수(3)" "원래 입력 6개 중 3개는 워커 실패로" "$g2"
+check "graph #84: 종전의 왜곡 문구(6개 중 4개) 없음" "$(tf "$(printf '%s' "$g1$g2" | grep -c '6개 중 [45]개')")" "False"
+
 printf '%s' "$SPEC0" >"$spec"
 run FAKE_FAIL_RUN=ses_gt6_s1_2 "$G" run "$spec" --work "${gw}r" --models p/m1 --run-id t6
 check "graph 실행 실패 감지: exit 1" "$RC" 1; has "graph 실행 실패 감지: 사유에 '워커 실행 실패'" "워커 실행 실패" "$OUT"
