@@ -238,6 +238,7 @@ run "$G" run "$spec" --work "$gw" --models p/m1,p/m2 --run-id t1
 check "graph run: exit 0" "$RC" 0
 has "graph run: 최종 출력 헤더" "## final (1개)" "$OUT"; has "graph run: 최종 출력 본문(입력 4개를 받은 리듀서)" "ACK results=4" "$OUT"
 has "graph run: 요약 줄" "워커 8회 호출" "$OUT"; has "graph run: 실패 0" "실패 0" "$OUT"
+check "graph run: --keep 없으면 세션 id 나열 없음(#66)" "$(tf "$(printf '%s' "$OUT" | grep -c '유지된 세션')")" "False"
 check "graph run: 워커 8개 생성 후 전부 삭제" "$(creates_n t1) $(( $(sess_count) - n0 ))" "8 0"
 check "graph run: 워커는 전부 루트(부모 없음 → 누구도 깨우지 않음)" "$(cfield_all .parentID t1 | paste -sd' ')" "None None None None None None None None"
 check "graph run: 모델 라운드로빈(p/m2 는 각 노드의 짝수번)" "$(while IFS= read -r b; do [ "$(jget .id <<<"$(jjson .model <<<"$b")")" = m2 ] && jget .id <<<"$b"; done < <(creates t1) | LC_ALL=C sort | paste -sd' ')" "ses_gt1_mid_2 ses_gt1_rev_2 ses_gt1_s1_2"
@@ -255,6 +256,7 @@ check "graph 최종 파일" "$(cat "$gw/final/final.txt")" "ACK results=4"
 run "$G" run "$spec" --work "${gw}k" --models p/m1 --keep --quiet --run-id t2
 check "graph --keep --quiet: exit 0" "$RC" 0
 check "graph --keep: 워커 8개 남고 전부 루트" "$(creates_n t2) $(cfield_all .parentID t2 | paste -sd' ')" "8 None None None None None None None None"
+has "graph --keep: 요약 뒤에 유지된 세션 id 나열(#66)" "유지된 세션 8: " "$OUT"; has "graph --keep: 세션 id 는 노드#항목 이름 그대로(#66)" "ses_gt2_final_1" "$OUT"
 has "graph --quiet: 경로만" "최종 출력: ${gw}k/final/final.txt" "$OUT"
 run FAKE_FAIL_SEND=ses_gt3_s1_2 "$G" run "$spec" --work "${gw}p" --models p/m1 --run-id t3
 check "graph 부분 실패(기본): exit 1" "$RC" 1

@@ -366,4 +366,5 @@ done
 [ "$QUIET" = 1 ] && echo "최종 출력: $(for id in $sk; do printf '%s ' "$WORK/final/$id.txt"; done)$([ -z "$banner" ] || printf '(%s — %s)' "⚠ 실패 ${#FAILED[@]}개" "$WORK/failures.txt")"
 [ ${#FAILED[@]} -eq 0 ] || { printf '  %s\n' "${FAILED[@]}" >&2; }
 echo "---- 그래프 $RUN: 노드 ${#N_ID[@]}개 · 워커 ${CALLS}회 호출 · 토큰 ≈${TOKENS} · 실패 ${#FAILED[@]} · ${SECONDS}s · 작업 디렉터리 $WORK"
+if [ "$KEEP" = 1 ] && [ ${#MADE[@]} -gt 0 ]; then echo "유지된 세션 ${#MADE[@]}: ${MADE[*]}"; fi
 [ ${#FAILED[@]} -eq 0 ]
