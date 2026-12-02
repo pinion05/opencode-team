@@ -507,7 +507,11 @@ case "$cmd" in
     else parent="$OPENCODE_SESSION_ID"; fi
     args=(--param "limit=${OPTS[--limit]:-50}" --param "parentID=$parent")
     [ -z "${OPTS[--search]:-}" ] || args+=(--param "search=${OPTS[--search]}")
-    api session.list "${args[@]}" | jrun "$SESSIONS_AWK" ""
+    listed="$(api session.list "${args[@]}" | jrun "$SESSIONS_AWK" "")" || listed=""
+    [ -z "$listed" ] || printf '%s\n' "$listed"
+    if [ -z "$listed" ] && [ -n "${OPTS[--parent]:-}" ] && ! api_try session.get --param "sessionID=$parent" >/dev/null 2>&1; then
+      err "부모 세션 없음: $parent — 삭제됐거나 오타다(살아 있는 부모의 자식 0개와 구분)"
+    fi
     ;;
 
   whoami)

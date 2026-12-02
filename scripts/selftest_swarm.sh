@@ -183,6 +183,14 @@ check "stop: interrupted 뒤에도 남은 잡 나열(#69)" "$RC $(tf "$(printf '
 run "$T" stop ses_fresh
 check "stop: 잡 없으면 잡 안내 없음(#68)" "$(tf "$(printf '%s' "$ERR" | grep -c '안 끊긴다')")" "False"
 
+run "$T" ls --parent ses_noparent83
+check "ls --parent <없는 부모>: rc 1(#83)" "$RC" 1; has "ls --parent <없는 부모>: 부모 없음 안내(#83)" "부모 세션 없음: ses_noparent83" "$ERR"
+run "$T" new childless --model p/m1 --id ses_childless83
+run "$T" ls --parent ses_childless83
+check "ls --parent <살아 있는 부모, 자식 0>: 빈 출력 rc 0(#83)" "$RC $OUT" "0 "
+run "$T" ls --parent ses_root
+check "ls --parent <자식 있는 부모>: 그대로(#83)" "$(tf "$(printf '%s' "$OUT" | grep -c '^ses_')") $(tf "$(printf '%s' "$ERR" | grep -c '부모 세션 없음')")" "True False"
+
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"
