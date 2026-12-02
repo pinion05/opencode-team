@@ -6,6 +6,7 @@
 
 <p align="center">
   OpenCode 에이전트들을 <b>팀</b>으로 만드는 스킬.<br/>
+  설치되는 프로그램 0 · 백그라운드 데몬 0 · hook 0 · 매턴 시스템 프롬프트 오염 0.
 </p>
 
 <p align="center">
@@ -15,6 +16,8 @@
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
   <br/>
   <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
+  <img src="https://img.shields.io/badge/daemon-0-2ea44f?style=flat-square" alt="daemon 0">
+  <img src="https://img.shields.io/badge/hooks-0-2ea44f?style=flat-square" alt="hooks 0">
   <img src="https://img.shields.io/badge/always--on%20context-0-2ea44f?style=flat-square" alt="always-on context 0">
   <img src="https://img.shields.io/badge/uninstall-rm%20-rf%20one%20folder-2ea44f?style=flat-square" alt="uninstall: rm -rf one folder">
 </p>
@@ -122,12 +125,14 @@ $G plan g.spec && $G run g.spec   # run 은 셸 도구의 background 로
 
 <img src="assets/ch04.jpg" alt="모든 것이 한 블록 안에" width="100%">
 
-스킬은 가벼워야 한다. 이건 **폴더 하나가 전부**다.
+스킬은 가벼워야 한다. 이건 **폴더 하나가 전부**다. 이 스킬이 제일 자랑할 것은 **없는 것** 네 가지다.
 
 | | |
 |---|---|
-| **추가 설치 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버·데몬도 없다. |
-| **상시 주입 0** | 도구 카탈로그에 도구를 하나도 추가하지 않는다 - MCP 서버는 도구 스키마 전체가 매 턴 주입되지만, 이 스킬은 본문이 **호출될 때만** 로드된다. 평소 상시 비용은 스킬 목록의 설명 560 자. |
+| **설치되는 프로그램 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버도 없다. |
+| **백그라운드 데몬 0** | 상시 떠 있는 프로세스가 없다. 명령은 불렸을 때만 돌고 끝난다. 워커는 OpenCode 세션이지 이 스킬의 데몬이 아니다. |
+| **hook 0** | OpenCode 플러그인 hook(event)을 하나도 등록하지 않는다. 프롬프트·도구 호출·세션 이벤트마다 끼어드는 코드가 없다. |
+| **매턴 시스템 프롬프트 오염 0** | 도구 카탈로그에 도구를 하나도 추가하지 않는다 - MCP 서버는 도구 스키마 전체가 매 턴 주입되지만, 이 스킬은 본문이 **호출될 때만** 로드된다. 평소 상시 비용은 스킬 목록의 설명 560 자. |
 | **폴더 하나 제거 = 완벽 제거** | 스킬 파일 전부가 `~/.agents/skills/opencode-team` 안. 설정·캐시·상태 파일을 바깥에 쓰지 않는다. `rm -rf` 하면 끝. |
 
 스킬 하나 = 저장소 하나. 로컬 폴더가 곧 git clone 이라 업데이트는 `git pull` 한 줄.
