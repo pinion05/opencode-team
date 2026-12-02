@@ -94,6 +94,7 @@ has "status: 101 워커 발사(#72)" "발사 101/101" "$ERR"
 run "$SW" status big --parent ses_root
 check "status: 100개 넘는 tag 도 전부 센다(#72)" "$(tf "$(printf '%s' "$OUT" | grep -c '^워커 101개')") $(tf "$(printf '%s' "$OUT" | grep -c '없음(생성 실패) 없음')")" "True True"
 check "status: 창이 가득 차지 않으면 경고 없음(#72)" "$(tf "$(printf '%s' "$ERR" | grep -c '목록 창')")" "False"
+check "status: 병렬 info 로도 101개 전원 집계(#81)" "$(printf '%s\n' "$OUT" | grep -c '| succeeded')" 101
 
 d="$work/chunks"; mkdir -p "$d"
 printf '첫째 내용\n둘째 줄\n' >"$d/chunk_01.txt"; printf '둘째 내용\n' >"$d/chunk_02.txt"; : >"$d/chunk_03.txt"; printf '숨김\n' >"$d/.hidden"
@@ -352,6 +353,13 @@ check "graph #64: 입력 0개 reduce 도 exit 1" "$RC" 1
 check "graph #64: 보고 블록이 stdout 에(usage 약속 — 헤더·배너·실패 목록·요약)" "$(tf "$(printf '%s' "$OUT" | grep -c '최종 출력')")$(tf "$(printf '%s' "$OUT" | grep -c '⚠ 실패 5개')")$(tf "$(printf '%s' "$OUT" | grep -c '집계할 항목이 없다')")" "TrueTrueTrue"
 has "graph #64: 요약 줄" "실패 5 ·" "$OUT"
 check "graph #74: stderr 에 각 실패는 한 번만(끝의 중복 목록 없음)" "$(printf '%s\n' "$ERR" | grep -c 'm #1 생성')" "1"
+P="$work/nobin"; mkdir -p "$P"; cp -as /usr/bin/. "$P/" 2>/dev/null; cp -as /bin/. "$P/" 2>/dev/null; rm -f "$P"/nc "$P"/ncat "$P"/netcat "$P"/busybox "$P"/socat
+if [ -x "$P/awk" ] && [ -x "$P/setsid" ] && ! PATH="$P" command -v nc >/dev/null 2>&1; then
+  run env PATH="$P" "$G" run "$spec" --work "${gw}d" --models p/m1 --run-id t8 --dash=4798
+  check "graph --dash: nc 없어도 런은 끝까지(#82)" "$RC $(tf "$(printf '%s' "$OUT" | grep -c '^## final')")" "0 True"
+  has "graph --dash: nc 없음 안내 + 스냅샷 경로(#82)" "nc 가 없어 라이브 대시보드를 띄우지 못했다 — 종료 후 스냅샷: " "$OUT"
+  check "graph --dash: 스냅샷 파일 생성(#82)" "$( [ -f "${gw}d/dashboard.html" ] && echo 1 || echo 0 )" "1"
+else echo "SKIP  graph --dash: nc 없음 경로(#82) — nc 없는 PATH 를 만들 수 없음"; fi
 
 echo "---- swarm unit: pass=$PASS fail=$FAIL"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$work"

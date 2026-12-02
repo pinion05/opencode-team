@@ -202,15 +202,17 @@ $(cat "$f")
     TAG="${TAG:-$FILE}"; [ -n "$TAG" ] || err "usage: swarm.sh status <tag> [--parent ses_…] [--allow-empty]"
     [ -n "$PARENT" ] || err "세션 안에서 실행하세요 또는 --parent 지정"
     re='^([^[:space:]]+)[[:space:]]+(idle|running)[[:space:]]+[^[:space:]]+[[:space:]]+(.*\['"$TAG"'\] #([0-9]+).*)$'
-    lim=1000; ordered=(); ns=(); ni=0; nr=0; nf=0; no=0
+    lim=1000; ordered=(); ids=(); ns=(); ni=0; nr=0; nf=0; no=0
     while IFS= read -r row; do
       [ -n "$row" ] || continue
-      if [[ "$row" =~ $re ]]; then ordered+=("${BASH_REMATCH[4]}"$'\t'"$row"); else printf '%s\n' "$row"; fi
+      if [[ "$row" =~ $re ]]; then ordered+=("${BASH_REMATCH[4]}"$'\t'"$row"); ids+=("${BASH_REMATCH[1]}"); else printf '%s\n' "$row"; fi
     done < <("$T" ls --parent "$PARENT" --search "[$TAG] #" --limit "$lim")
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/opencode-swarm-status.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+    [ ${#ids[@]} -eq 0 ] || printf '%s\n' "${ids[@]}" | xargs -P 8 -I SID sh -c '"$1" info "$2" >"$3/$2" 2>/dev/null || true' _ "$T" SID "$tmp"
     while IFS=$'\t' read -r n row; do
       [[ "$row" =~ $re ]] || continue
       id="${BASH_REMATCH[1]}"; st="${BASH_REMATCH[2]}"; title="${BASH_REMATCH[3]}"; ns+=("$n")
-      info="$("$T" info "$id" 2>/dev/null || true)"
+      info="$(cat "$tmp/$id" 2>/dev/null || true)"
       last="$(awk -F': ' '/^last run/{sub(/ +$/,"",$2); print $2}' <<<"$info")"
       tin="$(sed -n 's/^tokens : .*"input": \([0-9]*\).*/\1/p' <<<"$info")"
       if [ -z "$last" ] && [ "${tin:-0}" = 0 ] && ! dispatched "$id"; then last="미투입(생성만 됨) — 같은 spawn 을 재실행하면 채워진다"; ni=$((ni+1))

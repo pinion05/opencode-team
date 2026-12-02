@@ -318,7 +318,7 @@ if [ "$CMD" = run ] && [ "$DASH" = 1 ]; then
     DASH_URL="$(cat "$WORK/dash.url")"
     printf '%s\n' "[graph.sh] 대시보드 $DASH_URL — 이 주소를 사용자에게 그대로 전달하세요(브라우저는 열지 않습니다). 런 종료 후 ${DLINGER}초 뒤 서버는 스스로 종료됩니다."
   else
-    wait "$DASH_SRV" 2>/dev/null; DASH_RC=$?
+    DASH_RC=0; wait "$DASH_SRV" 2>/dev/null || DASH_RC=$?
     if [ "$DASH_RC" = 3 ]; then
       DASH_NC=1
       printf '%s\n' "[graph.sh] nc 가 없어 라이브 대시보드를 띄우지 못했다 — 종료 후 스냅샷: $WORK/dashboard.html (이 경로를 사용자에게 전달하세요)"
