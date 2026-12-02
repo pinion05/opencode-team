@@ -173,7 +173,7 @@ opencode api session.prompt --param sessionID=ses_형제 -d '{"text":"…"}'
 ```bash
 $T wait ses_xxx [--timeout 180]         # idle 까지 블록 → "idle" (타임아웃: exit 124, "running")
 $T read ses_xxx                         # 마지막 assistant 텍스트
-$T read ses_xxx --all [--tools]         # 전체 대화 (user/assistant, 도구 호출 포함)
+$T read ses_xxx --all [--tools]         # 전체 대화 (user/assistant, 도구 호출 포함 — --tools 는 출력·exit)
 $T read ses_xxx --last 3
 $T info ses_xxx                         # id·parent·제목·agent·model·실행상태·토큰
 $T ls            # 내 자식들   |  $T ls --parent ses_x   |  $T ls --roots --search 키워드

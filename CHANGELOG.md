@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.5 — 2026-12-02
+
+- **#58** `read --tools` 가 도구 인자만 보여주고 **출력(상태·exit·첫 텍스트 블록)** 을 빼던 것 — 호스트 재현 후 수정. 실패한 `ls` 도 인자만 남아
+  워커 실패를 감사할 수 없었다. 원인: json.awk `KI[]` 키 캐시가 같은 모양 `state` 객체가 반복되면 어긋나고(`jc1(st,"metadata")`=-1), `sval()` 은
+  문자열 key 에 빈 값을 준다 → 그 도우미 대신 `NK/NC` 로 metadata 를 찾아 `[tool shell] {…} → completed exit 2: ls: cannot access …` 로 보여 준다.
+  끝의 `Exit code: N` 줄은 `exit` 필드로 대신. metadata 가 없으면 인자만. selftest_unit 에 같은 모양 도구 2개 유닛. 기본 355 · `--full` 419.
+
 ## 2.0.0 — 2026-12-02
 
 - **python3 의존성 제거**(구조 변경이라 major). `team.sh`·`graph.sh` 의 모든 JSON 파싱, `graph.sh` 의 스펙 파서, selftest 하네스
@@ -30,7 +37,7 @@
     안내 후 exit 1(`--allow-empty` 로만 0), 요약 앞에 `워커 N개` 총계.
   - `team.sh new`: `agent.list` 가 비는 서버 모드(`--standalone`/stdio)에서 `--agent` 검증이 policies 오진으로 항상 실패하던 것(#55) —
     빈 목록이면 경고만 하고 생성. `stop` 은 interrupt 호출 실패를 stderr 덤프 대신 상태 판단으로.
-  - selftest: `--group 3` + 1개 누락(#52), 워커 0개 status/--allow-empty(#54), 빈 agent.list(#55) 유닛. 기본 268 · `--full` 331.
+  - selftest: `--group 3` + 1개 누락(#52), 워커 0개 status/--allow-empty(#54), 빈 agent.list(#55) 유닛. 기본 355 · `--full` 419.
 
 ## 1.6.2 — 2026-12-02
 

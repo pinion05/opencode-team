@@ -164,6 +164,12 @@ rc=4'
 check "agent --cwd 본문: 없는 agent 사유·빈 목록 4" "$(printf '%s' '{"data": [{"id": "general"}]}' | jrun "$AGENT_CWD_AWK" explore /d 2>&1; echo "rc=$?"; printf '%s' '{"data": []}' | jrun "$AGENT_CWD_AWK" explore /d 2>&1; echo "rc=$?")" '--agent: explore 가 --cwd(/d) 의 에이전트 목록에 없습니다 (가능: general)
 rc=1
 rc=4'
+# #58: json.awk 의 KI[] 키 캐시가 같은 모양 객체가 반복되면 어긋나고, sval() 은 문자열 key 에서 빈 값을 준다.
+#   read --tools 가 metadata/exit 를 그 도우미로 읽으면 두 번째 도구부터 결과가 사라진다 — 실제 mawk 에서 나온 모양으로 확인한다.
+two='[{"time": {"created": 1}, "type": "assistant", "content": [{"type": "tool", "name": "a", "state": {"status": "completed", "input": {"command": "x"}, "content": [{"type": "text", "text": "OK1"}], "metadata": {"status": "completed", "exit": 0}}}, {"type": "tool", "name": "b", "state": {"status": "completed", "input": {"command": "y"}, "content": [{"type": "text", "text": "no dir"}, {"type": "text", "text": "Exit code: 2"}], "metadata": {"status": "completed", "exit": 2}}}]}]'
+want_two=$'0|--- assistant\n  [tool a] {"command": "x"} → completed exit 0: OK1\n  [tool b] {"command": "y"} → completed exit 2: no dir'
+check "read 본문: --tools 같은 모양 도구 2개 모두 상태·출력 표시(#58)" "$(runout READ_AWK "$two" last 1 1)" "$want_two"
+
 echo "---- unit: pass=$PASS fail=$FAIL"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$W"
 [ "$FAIL" -eq 0 ]

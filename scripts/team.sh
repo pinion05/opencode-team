@@ -213,6 +213,11 @@ BEGIN {
 
 # 대화 읽기: A[1] mode(last|all) · A[2] 마지막 N개 · A[3] 도구 포함(1/0)
 READ_AWK='
+function jmeta(st,   j) {   # state 의 metadata (json.awk 의 KI[] 키 캐시가 같은 모양 객체가 반복되면 어긋나 jc1 이 못 찾는다 — #58)
+    if (st < 0 || NT[st] != "object") return -1
+    for (j = 1; j <= NN[st]; j++) if (NK[st, j] == "metadata") return NC[st, j]   # sval() 은 문자열 원소에서 빈 값을 준다(mawk)
+    return -1
+}
 BEGIN {
     mode = A[1]; last = A[2] + 0; tools = (A[3] == "1")
     d = jc1(ROOT, "data"); n = 0
@@ -230,7 +235,16 @@ BEGIN {
                 else if (tools && pt == "tool") {   # 필드는 name (구버전은 tool)
                     nm = jc1(part, "name"); if (!truthy(nm)) nm = jc1(part, "tool")
                     inp = jc1(jc1(part, "state"), "input")
-                    PARTS[++parts] = "  [tool " pyget(nm) "] " cut8(inp < 0 ? "null" : jser(inp), 160)   # json.dumps(input)[:160]
+                    ln = "  [tool " pyget(nm) "] " cut8(inp < 0 ? "null" : jser(inp), 160)   # json.dumps(input)[:160]
+                    # 도구 출력(실패 여부·내용 첫 줄)도 보여준다 — 결과 없는 대화는 워커 실패를 감사할 수 없다(#58)
+                    so = jmeta(jc1(part, "state")); ex = pyget(jc1(so, "exit")); sc = jc1(so, "status")
+                    if (truthy(sc)) ln = ln " → " pyget(sc)
+                    if (ex != "None") ln = ln " exit " ex
+                    oc = jc1(jc1(part, "state"), "content"); yt = ""   # 출력 첫 텍스트 블록(끝의 "Exit code: N" 은 exit 필드로 이미 보인다)
+                    if (oc >= 0 && NT[oc] == "array") for (y = 1; y <= NN[oc]; y++) { q = NC[oc, y]
+                        if (sval(jc1(q, "type"), "") == "text" && vis(sval(jc1(q, "text"), ""))) { yt = sval(jc1(q, "text"), ""); break } }
+                    if (vis(yt)) ln = ln ": " cut8(stripws(yt), 160)
+                    PARTS[++parts] = ln
                 }
             }
             if (parts) { no++; ROLE[no] = "assistant"; TXT[no] = PARTS[1]; for (p = 2; p <= parts; p++) TXT[no] = TXT[no] "\n" PARTS[p] }
