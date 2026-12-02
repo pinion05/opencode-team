@@ -126,7 +126,7 @@ $G plan g.spec && $G run g.spec   # run 은 셸 도구의 background 로
 
 | | |
 |---|---|
-| **추가 설치 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버·데몬·API 키도 없다. |
+| **추가 설치 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버·데몬도 없다. |
 | **상시 주입 0** | 도구 카탈로그에 도구를 하나도 추가하지 않는다 - MCP 서버는 도구 스키마 전체가 매 턴 주입되지만, 이 스킬은 본문이 **호출될 때만** 로드된다. 평소 상시 비용은 스킬 목록의 설명 560 자. |
 | **폴더 하나 제거 = 완벽 제거** | 스킬 파일 전부가 `~/.agents/skills/opencode-team` 안. 설정·캐시·상태 파일을 바깥에 쓰지 않는다. `rm -rf` 하면 끝. |
 
