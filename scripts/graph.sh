@@ -26,7 +26,7 @@ OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
   [ -x "$c" ] && OC_BIN="$c" && break
 done
 export OC_BIN
-PY="${TEAM_PYTHON:-python3}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/json.sh"   # 공용 JSON 라이브러리(awk) — team.sh 의 info 출력(tokens 줄)을 읽는다
 usage() { sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 err() { echo "[graph.sh] $*" >&2; exit 1; }
 need() { [ -n "${1:-}" ] || err "$2 에 값이 필요합니다"; }   # ${2:-} 로 받아 unbound 로 죽지 않게(이슈 #24)
@@ -50,63 +50,89 @@ for v in "$CAP" "$MAXP" "$TIMEOUT"; do [[ "$v" =~ ^[1-9][0-9]*$ ]] || err "--cap
 blank() { [[ "$1" =~ ^[[:space:]]*$ ]]; }
 fail() { FAILED+=("$1"); echo "[graph.sh] 실패: $1" >&2; }
 
-# ── 스펙 파싱(python): BOM 제거, 끝 개행 없는 마지막 줄, \\" 이스케이프, 입력은 공백 분리(글롭 없음) ───────────
+# ── 스펙 파싱(awk): BOM 제거, 끝 개행 없는 마지막 줄, \\" 이스케이프, 입력은 공백 분리(글롭 없음) ───────────
+# 한 줄 = 노드 하나 → 필드를 U+001F(공백 아님 — TAB 은 bash IFS 공백이라 빈 필드가 붕괴된다)로 나눈 한 줄. 지시는 그대로 실린다(줄바꿈 불가).
+# 에러면 데이터 줄 없이 "ERROR<TAB>행<TAB>사유" 한 줄만 내고 exit 1(호출부가 첫 줄로 사유를 읽는다). %r 은 python repr 모양.
 declare -a N_ID=() N_OP=() N_IN=() N_PROMPT=() N_OPT=() N_LINE=()
 declare -A N_IDX=()
-parse_spec() {
-  local parsed id op ins b64 opts ln
-  if ! parsed="$("$PY" - "$SPEC" <<'PY'
-import base64, re, sys
-idx = {}
-rows = []
-def out(*a):   # 구분자는 U+001F(공백 아님) — TAB 은 bash IFS 공백이라 빈 필드가 붕괴된다
-    rows.append("\x1f".join(str(x) for x in a))
-def die(ln, msg):   # 에러면 데이터 줄을 출력하지 않는다(호출부가 첫 줄로 사유를 읽는다)
-    print("ERROR\t%d\t%s" % (ln, msg)); sys.exit(1)
-for ln, raw in enumerate(open(sys.argv[1], encoding="utf-8", errors="replace"), 1):
-    line = raw.rstrip("\r\n")
-    if ln == 1:
-        line = line.lstrip("\ufeff")   # UTF-8 BOM
-    if not line.strip() or line.lstrip().startswith("#"):
-        continue
-    m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)\s*(.*)$", line)
-    if not m:
-        idpart = line.split("=", 1)[0].strip()
-        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", idpart):
-            die(ln, "id 는 영문·숫자·_ 만 쓴다('<id> = <op> …'): %r" % idpart[:20])
-        die(ln, "'<id> = <op> …' 형식이어야 한다: %r" % line[:40])
-    nid, op, rest = m.group(1), m.group(2), m.group(3)
-    if nid in idx:
-        die(ln, "노드 id 중복: %s" % nid)
+SPEC_AWK=$(cat <<'AWK'
+function isws(c) { return c == " " || c == "\t" || c == "\r" || c == "\n" || c == "\f" || c == "\v" }
+function isid1(c) { return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || c == "_" }
+function isidc(c) { return isid1(c) || (c >= "0" && c <= "9") }
+function isid(s,   i) { if (s == "" || !isid1(substr(s, 1, 1))) return 0; for (i = 2; i <= length(s); i++) if (!isidc(substr(s, i, 1))) return 0; return 1 }
+function cut8(s, n,   i, c, k) { for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c < "\200" || c > "\277") if (++k > n) return substr(s, 1, i - 1) } return s }   # s[:n] 문자 수
+function pyrepr(s,   q, r, i, c) {   # python repr 모양: 작은따옴표(' 가 있고 " 는 없으면 큰따옴표), 제어문자는 \t \n \r \xHH
+    q = (index(s, "'") && !index(s, "\"")) ? "\"" : "'"
+    r = ""
+    for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" || c == q) r = r "\\" c
+        else if (c == "\t") r = r "\\t"
+        else if (c == "\n") r = r "\\n"
+        else if (c == "\r") r = r "\\r"
+        else if (c < " " || c == DEL) r = r sprintf("\\x%02x", (c == DEL) ? 127 : index(CTRLS, c))
+        else r = r c
+    }
+    return q r q
+}
+function trim(s) { sub("^" WSCLASS "+", "", s); sub(WSCLASS "+$", "", s); return s }
+function joinws(s,   T, k, i, r) { k = split(s, T, " "); r = ""; for (i = 1; i <= k; i++) r = r (i > 1 ? " " : "") T[i]; return r }   # " ".join(s.split())
+function die(msg) { ERRLINE = "ERROR\t" NR "\t" msg; exit 1 }   # 에러면 데이터 줄을 출력하지 않는다(END 에서 ERROR 줄만 낸다)
+BEGIN { US = sprintf("%c", 31); BOM = sprintf("%c%c%c", 239, 187, 191); DEL = sprintf("%c", 127); for (i = 1; i <= 31; i++) CTRLS = CTRLS sprintf("%c", i); WSCLASS = "[" sprintf("%c%c%c%c%c%c", 32, 9, 13, 10, 12, 11) "]"; RX_SKIP = "^" WSCLASS "*$"; RX_COMMENT = "^" WSCLASS "*#" }   # 공백류는 리터럴 이스케이프 대신 바이트로(괄호 식 안 이스케이프는 구현마다 다르다)
+{
+    line = $0; sub(/\r+$/, "", line)
+    if (NR == 1) while (substr(line, 1, 3) == BOM) line = substr(line, 4)   # UTF-8 BOM
+    if (line ~ RX_SKIP || line ~ RX_COMMENT) next   # 빈 줄·주석
+    n = length(line); i = 1
+    while (i <= n && isws(substr(line, i, 1))) i++
+    ok = 0
+    if (i <= n && isid1(substr(line, i, 1))) {   # ^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)\s*(.*)$
+        j = i; i++
+        while (i <= n && isidc(substr(line, i, 1))) i++
+        nid = substr(line, j, i - j)
+        while (i <= n && isws(substr(line, i, 1))) i++
+        if (substr(line, i, 1) == "=") {
+            i++
+            while (i <= n && isws(substr(line, i, 1))) i++
+            k = i
+            while (i <= n && !isws(substr(line, i, 1))) i++
+            if (i > k) { op = substr(line, k, i - k); while (i <= n && isws(substr(line, i, 1))) i++; rest = substr(line, i); ok = 1 }
+        }
+    }
+    if (!ok) {
+        idpart = line; k = index(idpart, "="); if (k) idpart = substr(idpart, 1, k - 1); idpart = trim(idpart)
+        if (!isid(idpart)) die("id 는 영문·숫자·_ 만 쓴다('<id> = <op> …'): " pyrepr(cut8(idpart, 20)))
+        die("'<id> = <op> …' 형식이어야 한다: " pyrepr(cut8(line, 40)))
+    }
+    if (nid in idx) die("노드 id 중복: " nid)
     idx[nid] = 1
-    if '"' in rest:
-        i = 0
-        while i < len(rest) and not (rest[i] == '"' and (i == 0 or rest[i - 1] != "\\")):
-            i += 1
-        pre, j, buf = rest[:i], i + 1, []
-        closed = False
-        while j < len(rest):
-            c = rest[j]
-            if c == "\\" and j + 1 < len(rest) and rest[j + 1] in "\"\\":
-                buf.append(rest[j + 1]); j += 2; continue
-            if c == '"':
-                closed = True; break
-            buf.append(c); j += 1
-        if not closed:
-            die(ln, "%s: 지시의 큰따옴표가 닫히지 않았다(안의 따옴표는 \\\" 로 이스케이프)" % nid)
-        prompt, post = "".join(buf), rest[j + 1:]
-    else:
-        pre, prompt, post = rest, "", ""
-    out(nid, op, " ".join(pre.split()), base64.b64encode(prompt.encode()).decode(), " ".join(post.split()), ln)
-print("\n".join(rows))
-PY
-  )"; then
-    local l m; l="$(printf '%s\n' "$parsed" | head -1)"; m="${l#ERROR	}"; err "spec ${m%%	*}행: ${m#*	}"   # python 의 ERROR 줄은 TAB 구분
+    if (index(rest, "\"")) {
+        n = length(rest); i = 1
+        while (i <= n && !(substr(rest, i, 1) == "\"" && (i == 1 || substr(rest, i - 1, 1) != "\\"))) i++   # 백슬래시 앞이 아닌 첫 큰따옴표
+        pre = substr(rest, 1, i - 1); j = i + 1; buf = ""; closed = 0
+        while (j <= n) {
+            c = substr(rest, j, 1)
+            if (c == "\\" && j < n && (substr(rest, j + 1, 1) == "\"" || substr(rest, j + 1, 1) == "\\")) { buf = buf substr(rest, j + 1, 1); j += 2; continue }   # \" → " · \\ → \
+            if (c == "\"") { closed = 1; break }
+            buf = buf c; j++
+        }
+        if (!closed) die(nid ": 지시의 큰따옴표가 닫히지 않았다(안의 따옴표는 \\\" 로 이스케이프)")
+        prompt = buf; post = substr(rest, j + 1)
+    } else { pre = rest; prompt = ""; post = "" }
+    ROW[++nrows] = nid US op US joinws(pre) US prompt US joinws(post) US NR
+}
+END { if (ERRLINE != "") print ERRLINE; else for (r = 1; r <= nrows; r++) print ROW[r] }
+AWK
+)
+parse_spec() {
+  local parsed id op ins prompt opts ln
+  if ! parsed="$(LC_ALL=C awk -f <(printf '%s\n' "$SPEC_AWK") "$SPEC")"; then
+    local l m; l="$(printf '%s\n' "$parsed" | head -1)"; m="${l#ERROR	}"; err "spec ${m%%	*}행: ${m#*	}"   # 파서의 ERROR 줄은 TAB 구분
   fi
-  while IFS=$'\x1f' read -r id op ins b64 opts ln; do
+  while IFS=$'\x1f' read -r id op ins prompt opts ln; do
     [ -n "$id" ] || continue
     N_IDX[$id]=${#N_ID[@]}
-    N_ID+=("$id"); N_OP+=("$op"); N_IN+=("$ins"); N_PROMPT+=("$(printf '%s' "$b64" | base64 -d)"); N_OPT+=("$opts"); N_LINE+=("$ln")
+    N_ID+=("$id"); N_OP+=("$op"); N_IN+=("$ins"); N_PROMPT+=("$prompt"); N_OPT+=("$opts"); N_LINE+=("$ln")
   done <<<"$parsed"
   [ ${#N_ID[@]} -ge 1 ] || err "spec 에 노드가 없습니다: $SPEC"
 }
@@ -198,7 +224,8 @@ collect() {  # collect <노드> <k> → 마지막 응답을 $WORK/out/<노드>/<
   printf '%s\n' "$out" > "$WORK/out/$id/$k.txt"
   CALLS=$((CALLS + 1))
   tok="$("$T" info "$sid" 2>/dev/null | sed -n 's/^tokens : //p')"
-  [ -n "$tok" ] && TOKENS=$((TOKENS + "$(printf '%s' "$tok" | "$PY" -c 'import json,sys; d=json.load(sys.stdin); print(sum(v for v in d.values() if isinstance(v,int)) + sum((d.get("cache") or {}).values()))' 2>/dev/null || echo 0)"))
+  # tokens 객체의 숫자 값 전부의 합(최상위 + cache.*) — python: sum(int 값들) + sum(cache.values()). null·없음·파싱 실패는 0
+  [ -n "$tok" ] && TOKENS=$((TOKENS + "$(printf '%s' "$tok" | jtable 2>/dev/null | awk -F'\t' '$2 == "number" { s += $3 } END { printf "%d", s + 0 }' || echo 0)"))
   if [ "$KEEP" = 0 ]; then "$T" kill "$sid" >/dev/null 2>&1 || true; fi
 }
 run_batch() {  # run_batch <노드> <cap> <models> <agent> — 파라미터 BK[] BP[] 를 MAXP 개씩 웨이브로 실행하고 out/<노드>/<k>.txt 에 모은다
