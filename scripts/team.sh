@@ -37,6 +37,9 @@ OC_BIN="${OC_BIN:-$(command -v opencode || true)}"
   [ -x "$c" ] && OC_BIN="$c" && break
 done
 [ -n "$OC_BIN" ] || { echo "[team.sh] opencode 바이너리를 못 찾음 (PATH, ~/.opencode/bin)" >&2; exit 1; }
+# 부모가 --standalone/--stdio 로 돌면 `opencode api` 가 사설 서비스 포트 충돌로 실패한다 — OC_BIN 을 래퍼로 바꾸는 대신
+# TEAM_API_FLAGS 로 `api` 뒤에 플래그를 붙인다(예: TEAM_API_FLAGS=--standalone). 이슈 #50
+API_FLAGS=(${TEAM_API_FLAGS:-})
 # 응답 파싱은 전부 python3 다. 없으면 조용히 빈 값이 되어 say 재전송 같은 2차 사고가 난다(이슈 #7) — 시작에서 명확히 끊는다.
 PY="${TEAM_PYTHON:-python3}"
 command -v "$PY" >/dev/null 2>&1 || { echo "[team.sh] python3 가 필요합니다(응답 파싱) — 설치하거나 TEAM_PYTHON 으로 경로를 지정하세요: $PY" >&2; exit 1; }
@@ -59,7 +62,7 @@ cfg_load() {
 # opencode api 래퍼: HTTP/CLI 에러를 한 줄 메시지로 바꾼다. 본문은 stdout. TEAM_TIMEOUT(기본 30s) 초과 시 중단.
 api_try() {  # api 와 같지만 종료하지 않고 반환: 124=응답 없음, 1=에러(사유는 stderr 에 출력), 0=성공
   local out rc=0
-  out="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" api "$@" 2>&1)" || rc=$?
+  out="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" api ${API_FLAGS[@]+"${API_FLAGS[@]}"} "$@" 2>&1)" || rc=$?
   if [ "$rc" -eq 124 ]; then echo "[team.sh] opencode api ${1:-} 응답 없음(${TEAM_TIMEOUT:-30}s)" >&2; return 124; fi
   if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -q '^HTTP [0-9]'; then
     echo "[team.sh] opencode api ${1:-} 실패: $(printf '%s\n' "$out" | tr '\n' ' ' | cut -c1-240)" >&2; return 1
@@ -119,7 +122,11 @@ parse_flags() {  # parse_flags "<bools>" "<vals>" "$@"
       fi
       if [[ "$bools" == *" $k "* ]]; then OPTS["$k"]=1; shift; continue; fi
       if [[ "$vals" == *" $k "* ]]; then
-        [ $# -ge 2 ] && [ -n "${2:-}" ] || err "$k 에 값이 필요합니다"; OPTS["$k"]="$2"; shift 2; continue
+        [ $# -ge 2 ] && [ -n "${2:-}" ] || err "$k 에 값이 필요합니다"
+        # 공백 형태의 값이 다음 플래그를 삼키면 그 플래그가 조용히 사라진다(이슈 #49: notify --label --no-resume → resume).
+        # '-' 로 시작하는 값은 --k=-x 처럼 '=' 형태로만 받는다(표준 getopt 동작).
+        if [[ "${2:-}" == --?* ]]; then err "$k 에 값이 필요합니다 — '$2' 는 플래그로 보입니다. '-' 로 시작하는 값이면 $k=$2 형태로 주세요"; fi
+        OPTS["$k"]="$2"; shift 2; continue
       fi
       err "unknown flag $k"
     fi
@@ -133,18 +140,33 @@ argc() {  # argc <최소> <최대> — 초과 위치 인자는 조용히 버리�
 # wait_idle <sid> <timeout> → 0: idle 도달, 124: 타임아웃(아직 실행 중)
 wait_idle() {
   local sid="$1" to="$2" rc=0
-  timeout "$to" "$OC_BIN" api experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
+  timeout "$to" "$OC_BIN" api ${API_FLAGS[@]+"${API_FLAGS[@]}"} experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || err "experimental.session.wait 실패 (세션 id 확인): $sid"
   return $rc
 }
 
 # --model provider/model[#variant] → 검증된 Model.Ref JSON
 model_json() {
-  local m="$1" p id v="" out
+  local m="$1" p id v="" out src
   [[ "$m" == */* ]] || err "--model 은 provider/model[#variant] 형식: $m"
   p="${m%%/*}"; id="${m#*/}"
   if [[ "$id" == *"#"* ]]; then v="${id#*#}"; id="${id%%#*}"; fi
-  out="$(api model.list | pyin '
+  src="$(api_try model.list)" || err "model.list 실패 — 모델 검증을 못 했습니다: $src"
+  [ "$(printf '%s' "$src" | "$PY" -c 'import json,sys; print(len(json.load(sys.stdin).get("data", [])))' 2>/dev/null)" != 0 ] || {
+    # model.list 가 비는 환경이 있다(#50: --standalone/stdio 서버). 단발 조회를 믿지 않고 CLI(oc models) 목록으로 검증한다.
+    local cli; cli="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" models ${API_FLAGS[@]+"${API_FLAGS[@]}"} 2>/dev/null || true)"
+    [ -n "$cli" ] || err "--model: model.list 가 비어 있고 opencode models 도 응답 없음 — 서버 모드(--standalone/서비스 상태) 확인 후 다시 시도하세요"
+    printf '%s\n' "$cli" | grep -qxF -- "$p/$id" || {
+      if printf '%s\n' "$cli" | grep -qF -- "$p/"; then
+        err "--model: $p/$id 없음 — opencode models 의 이 provider 모델: $(printf '%s\n' "$cli" | grep -o "^$p/[^[:space:]]*" | sed "s|^$p/||" | head -30 | tr '\n' ' ')"
+      fi
+      err "--model: provider 없음: $p (model.list 가 비어 opencode models 기준으로 검증했다)"
+    }
+    if [ -n "$v" ]; then [[ "$v" == low || "$v" == high ]] || err "--model: variant #$v 는 확인할 수 없습니다(model.list 가 빔)" ; print -r -- "{\"providerID\": \"$p\", \"id\": \"$id\", \"variant\": \"$v\"}"
+    else printf '{"providerID": "%s", "id": "%s"}' "$p" "$id"; fi
+    return 0
+  }
+  out="$(printf '%s' "$src" | pyin '
 import json, sys
 p, i, v = sys.argv[1:4]
 data = json.load(sys.stdin).get("data", [])
@@ -173,7 +195,8 @@ import json, sys
 ids = [a["id"] for a in json.load(sys.stdin).get("data", [])]
 if not ids:
     sys.exit("agent.list 가 비어 있습니다(0개) — opencode.json 의 policies 에 skill.use allow 규칙이 있으면 에이전트 목록이 비는 사례가 보고됐다(이슈 #11). 그 규칙을 뺀 뒤 다시 시도")
-if sys.argv[1] not in ids:
+if sys.argv[1] not in ids and os.environ.get("AGENT_LOC") != sys.argv[2]:   # 응답이 다른 로케이션에서 온 경우(파라미터 무시)는 원래 검증을 믿는다
+    sys.exit(3)
     sys.exit("agent 없음: %s (가능: %s)" % (sys.argv[1], ", ".join(ids)))
 ' "$1" 2>&1)" || err "$out"
 }
@@ -282,7 +305,7 @@ print("parent :", d.get("parentID"))
 print("title  :", d.get("title"))
 print("agent  :", d.get("agent"), "| model:", (m.get("providerID") or "") + "/" + (m.get("id") or ""), "| variant:", m.get("variant"))
 print("cwd    :", (d.get("location") or {}).get("directory"))
-print("state  :", st)
+print("state  :", "loading(busy·tokens 0 — 교착 가능, #51)" if (b and (not i or b > i) and not d.get("tokens", {}).get("input")) else st)
 print("tokens :", json.dumps(d.get("tokens")))
 '
 
@@ -305,6 +328,16 @@ case "$cmd" in
       d="$(realpath -e -- "$cw" 2>/dev/null)" || err "--cwd: 디렉터리 없음: ${OPTS[--cwd]}"
       [ -d "$d" ] || err "--cwd: 디렉터리가 아님: $d"
       b+=("location=${JMARK}$("$PY" -c 'import json,sys; print(json.dumps({"directory": sys.argv[1]}))' "$d")")
+      # agent.list 는 호출자 cwd 기준이라 --cwd 의 에이전트를 못 본다 — 로케이션을 실어 보낸다(이슈 #50).
+      alc=0; agout="$(AGENT_LOC="$d" api agent.list --param "location[directory]=$d" | pyin '
+import json, os, sys
+ids = [a["id"] for a in json.load(sys.stdin).get("data", [])]
+if not ids:   # 빈 목록(파라미터 무시·로케이션 미등록) — 검증하지 않는다(원래 validate_agent 결과를 믿음)
+    sys.exit(4)
+if sys.argv[1] not in ids:
+    sys.exit("--agent: %s 가 --cwd(%s) 의 에이전트 목록에 없습니다 (가능: %s)" % (sys.argv[1], sys.argv[2], ", ".join(ids)))
+' "${OPTS[--agent]:-general}" "$d")" || alc=$?
+      [ "$alc" -eq 0 ] || [ "$alc" -eq 4 ] || err "$agout"
     fi
     body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"   # 실패를 삼키면 -d "" 로 요청이 나간다(이슈 #30)
     api session.create -d "$body" | pyin 'import json, sys; print(json.load(sys.stdin)["data"]["id"])'
@@ -487,8 +520,16 @@ for j in json.load(sys.stdin).get("data", []):
     [ ${#POS[@]} -ge 1 ] || err "usage: stop <ses_id> [--force]"
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
-    api session.interrupt --param "sessionID=${POS[0]}" -d '{}'
-    echo
+    ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}')"
+    # 응답 shape 이 환경마다 다르다: {"interrupted":true} 평면(실측 2.4.3) 또는 {"data":{"interrupted":…}} 래핑. interrupted=false 만 실패로 본다.
+    [ "$(printf '%s' "$ic" | "$PY" -c 'import json,sys; d = json.load(sys.stdin); d = d.get("data", d) if isinstance(d, dict) else {}; print("false" if isinstance(d, dict) and d.get("interrupted") is False else "ok")' 2>/dev/null)" != false ] \
+      && { echo "interrupted"; exit 0; }
+    # 로딩 중(assistant 0·tokens 0)에는 interrupt 가 "대상 없음"을 돌려준다 — 성공 exit 0 으로 보고하면 사용자가 중단됐다고 믿는다(#51).
+    if api session.get --param "sessionID=${POS[0]}" | "$PY" -c 'import json,sys; t = json.load(sys.stdin)["data"].get("time", {}); sys.exit(0 if t.get("busy") and not t.get("idle") else 1)' 2>/dev/null; then
+      [ -z "${OPTS[--force]:-}" ] || { api session.remove --param "sessionID=${POS[0]}" >/dev/null; echo "loading 교착 — kill(세션 삭제)로 중단: ${POS[0]}"; exit 0; }
+      echo "[team.sh] 로딩 중이라 중단할 수 없습니다(interrupt 대상 없음) — team.sh kill ${POS[0]} 로 세션을 지우거나 서버를 재시작하세요" >&2; exit 1
+    fi
+    echo "[team.sh] 중단할 실행이 없습니다(세션 idle)" >&2; exit 1
     ;;
 
   kill)

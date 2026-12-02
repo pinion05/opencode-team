@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.2 — 2026-12-02
+
+- **이슈 정리 3차** (#49·#50·#51, 다른 세션 보고).
+  - 파서: 값 플래그 **공백 형태**도 다음 `--x` 토큰을 값으로 삼키지 않는다(#49). `notify … --label --no-resume` 이 `--no-resume` 를
+    라벨로 먹어 세션을 깨우던 사고, `--id --queue`, `--last --all`(뒤늦은 원인 오진) 모두 그 자리에서 "값이 필요합니다" 로 실패.
+    `-` 로 시작하는 값은 `--k=-x` 형태만 허용(표준 getopt).
+  - `new`. `--model` 검증은 `model.list` 가 비면(`--standalone`/stdio 서버) `opencode models` 로 대신하고, 그마저 없으면 원인을 정확히 표기(#50).
+    `--cwd` 를 주면 `agent.list` 에 `location[directory]` 를 실어 그 디렉터리 기준으로 검증(빈 응답이면 원래 검증을 믿음). `TEAM_API_FLAGS` 로
+    `opencode api` 뒤에 `--standalone` 등을 붙일 수 있다.
+  - `stop`: `interrupt` 응답의 `interrupted:false`(평면·`data` 래핑 둘 다)면 exit 1, 세션이 busy 면 "로딩 중이라 중단 불가 — kill" 안내,
+    `--force` 는 세션 삭제로 중단. `info` 는 busy·tokens 0 이면 `loading(교착 가능)` 으로 표기(#51).
+  - selftest: 파서 A/C/D(#49), `TEAM_API_FLAGS`·model.list 빈 폴백·`--cwd` 에이전트 스코프·stop 로딩 교착/평면 응답(#50·#51) 유닛 추가.
+    기본 256 · `--full` 319. 응답 형태 변화에 취약하던 stop 기대값을 중단 자체 확인으로 완화.
+
 ## 1.6.1 — 2026-12-02
 
 - **플래그 파서 두 허점(1.6.0 에서 들어온 것)**: 값 없는 플래그에 `--queue=0` 처럼 값을 붙이면 값을 버리고 "켜짐"으로 반전하던 것(#47) →

@@ -229,7 +229,7 @@ n=0; for i in 1 2 3; do grep -q "P${i}_OK" "$W"/ot_p* && n=$((n+1)); done; echo 
 "$T" send "$A" 'Run shell (timeout 60000): sleep 40; echo DONE . Then reply FINISHED.' >/dev/null; sleep 3
 o=$("$T" say "$A" 'Reply exactly: LATE' --timeout 4 2>&1); r=$?; [ $r -eq 124 ] && has "say: 실행 중 타임아웃 → exit 124" "아직 실행 중" "$o" || bad "say: 실행 중 타임아웃 → exit 124" "rc=$r out=[$o]"
 o=$("$T" wait "$A" --timeout 2 2>/dev/null); r=$?; [ $r -eq 124 ] && check "wait: 타임아웃 시 running 출력" "running" "$o" || bad "wait: 타임아웃 시 running 출력" "rc=$r out=[$o]"
-has "stop: 실행 중 세션 중단" '"interrupted":true' "$("$T" stop "$A")"; sleep 1
+has "stop: 실행 중 세션 중단" "interrupted" "$("$T" stop "$A" 2>&1)"; sleep 1   # 응답 형태가 바뀌어도(불리언/객체) 중단 자체를 본다(#51)
 check "interrupt 후 대기 steer 는 inbox 에 남음" "1" "$("$T" inbox "$A" | wc -l | tr -d ' ')"
 for m in $("$T" inbox "$A" | awk '{print $1}'); do "$T" cancel "$A" "$m" >/dev/null; done
 has "info: last run interrupted" "last run: interrupted" "$("$T" info "$A")"

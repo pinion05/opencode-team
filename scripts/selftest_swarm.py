@@ -3,7 +3,7 @@
 가짜 opencode 바이너리(상태 파일 1개)로 검증한다. 서버·모델 호출 없음.
 usage: python3 scripts/selftest_swarm.py <스킬 폴더>   → PASS/FAIL 줄 출력, 실패 시 exit 1
 """
-import json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import contextlib, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
 skill = pathlib.Path(sys.argv[1]).resolve()
 T, SW = skill / "scripts" / "team.sh", skill / "scripts" / "swarm.sh"
@@ -20,6 +20,10 @@ def save(s):
     json.dump(s, open(S, "w"))
 s = load(); a = sys.argv[1:]
 s["calls"].append(" ".join(a)); save(s)
+def flag(name):   # TEAM_API_FLAGS 로 opencode 앞에 붙은 플래그(가짜는 무시)
+    global a
+    a = [x for x in a if x != name]
+flag("--standalone")
 if a[0] == "models":
     print("p/m1\np/m2"); sys.exit(0)
 if a[0] != "api":
@@ -35,9 +39,11 @@ while i < len(a):
 sess = s["sessions"]; env = os.environ
 hit = lambda k, sid: "*" in env.get(k, "").split(",") or sid in env.get(k, "").split(",")
 if op == "model.list":
-    out = {"data": [{"providerID": "p", "id": "m1"}, {"providerID": "p", "id": "m2"}]}
+    out = {"data": [] if env.get("FAKE_MODEL_LIST_EMPTY") else [{"providerID": "p", "id": "m1"}, {"providerID": "p", "id": "m2"}]}
 elif op == "agent.list":
-    out = {"data": [{"id": "general"}, {"id": "explore"}]}
+    # 서버 로케이션처럼: 파라미터가 있으면 그 디렉터리에만 에이전트가 있다(없으면 빈 목록 — cwd 스코프, 이슈 #50)
+    loc = params.get("location[directory]")
+    out = {"data": [{"id": "general"}, {"id": "explore"}]} if loc is None else {"data": [{"id": "general"}]}
 elif op == "session.create":
     sid = body.get("id") or "ses_%d" % (len(sess) + 1)
     if sid in sess:   # 진짜 서버처럼 멱등 — 이미 있으면 그대로 반환(메시지도 그대로)
@@ -45,7 +51,9 @@ elif op == "session.create":
     if hit("FAKE_FAIL_CREATE", sid):
         print("HTTP 500 create boom"); sys.exit(1)
     sess[sid] = {"id": sid, "title": body.get("title"), "parentID": body.get("parentID"), "agent": body.get("agent"),
-                 "model": body.get("model"), "time": {"created": 1, "updated": 1}, "tokens": {}, "msgs": []}
+                 "model": body.get("model"), "time": {"created": 1, "updated": 1}, "tokens": {}, "msgs": [], "active": True}
+    if hit("FAKE_STUCK", sid):   # 로딩 교착: busy 만 있고 tokens 0 · 실행 에이전트 없음(interrupt 대상 없음, #51)
+        sess[sid]["time"]["busy"] = 2; sess[sid]["active"] = False
     out = {"data": {"id": sid}}
 elif op == "session.prompt":
     sid = params["sessionID"]
@@ -83,7 +91,12 @@ elif op == "session.list":
     out = {"data": xs}
 elif op == "session.get":
     out = {"data": sess[params["sessionID"]]}
+elif op == "session.interrupt":
+    out = {"data": {"interrupted": bool(params.get("wrap"))}} if params.get("wrap") else {"interrupted": bool(sess[params["sessionID"]].get("active"))}   # 평면 응답(실서버 2.4.3)
 elif op == "experimental.session.wait":
+    if sess[params["sessionID"]].get("active"):
+        sess[params["sessionID"]]["active"] = False
+        sess[params["sessionID"]]["time"]["idle"] = 3; sess[params["sessionID"]]["time"]["busy"] = 0
     out = {"data": {"ok": True}}
 elif op == "session.remove":
     sid = params.get("sessionID"); sess.pop(sid, None); out = {"data": {"id": sid}}
@@ -237,6 +250,47 @@ check("send 재시도: 즉시 에러는 재시도 안 함", len(calls(sid)) - n0
 rc, out, err = run([str(T), "send", sid, "ok", "--id", "msg_ok"])
 check("send: 정상 투입은 그대로 성공", (rc, out.strip()), (0, "msg_ok steer"))
 
+# 10) team.sh 파서: 값 플래그 공백 형태가 다음 플래그를 삼키지 않는다(#49)
+X = "ses_doesnotexist0000000000"
+rc, out, err = run([str(T), "notify", X, "hi", "--label", "--no-resume"])
+check("parse: --label --no-resume → 값 누락 에러(#49)", rc, 1); has("parse: --label 뒤 플래그 안내", "--label 에 값이 필요", err)
+rc, out, err = run([str(T), "read", X, "--last", "--all"])
+check("parse: --last --all → 값 누락 에러(#49)", rc, 1); has("parse: --last 뒤 플래그 안내", "--last 에 값이 필요", err)
+rc, out, err = run([str(T), "send", X, "hi", "--id", "--queue"])
+check("parse: --id --queue → 값 누락 에러(#49)", rc, 1); has("parse: --id 뒤 플래그 안내", "--id 에 값이 필요", err)
+rc, out, err = run([str(T), "notify", X, "hi", "--label=-x"])
+has("parse: 공백 형태와 같은 결과 — '-' 값은 --k=-x 로", "session.synthetic 실패", err)   # 파서 통과(존재하지 않는 세션이라 전송에서 실패)
+# 10b) new --cwd: agent.list 를 --cwd 로케이션 기준으로 조회(#50)
+wdir = work / "cwdagent"; wdir.mkdir(exist_ok=True)
+rc, out, err = run([str(T), "new", "cwd", "--cwd", str(wdir), "--model", "p/m1", "--agent", "explore", "--id", "ses_cwd_a"])
+check("new --cwd: 없는 agent 는 거절(#50)", rc, 1); has("new --cwd: --cwd 목록 안내", "의 에이전트 목록에 없습니다", err)
+n0 = len(st()["calls"])
+rc, out, err = run([str(T), "new", "cwd", "--cwd", str(wdir), "--model", "p/m1", "--id", "ses_cwd_b"])
+check("new --cwd: 있는 agent 는 생성", (rc, out.strip()), (0, "ses_cwd_b"))
+has("new --cwd: agent.list 에 로케이션 파라미터", "agent.list --param location[directory]=%s" % wdir.resolve(), "\n".join(st()["calls"][n0:]))
+# 10c) new --model: model.list 가 비어도 CLI 모델 목록으로 검증(#50)
+rc, out, err = run([str(T), "new", "std", "--model", "p/m1", "--id", "ses_std"], TEAM_API_FLAGS="--standalone")
+check("TEAM_API_FLAGS: api 호출에 플래그 전달(#50)", (rc, out.strip()), (0, "ses_std"))
+has("TEAM_API_FLAGS: 요청에 --standalone", "api --standalone session.create", "\n".join(st()["calls"]))
+rc, out, err = run([str(T), "new", "empty", "--model", "p/m1", "--id", "ses_el_a"], FAKE_MODEL_LIST_EMPTY="1")
+check("new --model: model.list 비면 CLI 목록으로 검증(#50)", (rc, out.strip()), (0, "ses_el_a"))
+rc, out, err = run([str(T), "new", "empty", "--model", "p/nope", "--id", "ses_el_b"], FAKE_MODEL_LIST_EMPTY="1")
+check("new --model: 없으면 여전히 거절(#50)", rc, 1); has("new --model: CLI 기준 목록 안내", "이 provider 모델: m1", err)
+rc, out, err = run([str(T), "new", "empty", "--model", "q/m1", "--id", "ses_el_c"], FAKE_MODEL_LIST_EMPTY="1")
+check("new --model: CLI 에 없는 provider 거절(#50)", rc, 1); has("new --model: provider 없음 안내", "provider 없음: q", err)
+
+# 10d) stop: interrupt 가 "대상 없음"인데 세션이 busy(로딩 교착)면 성공으로 보고하지 않는다(#51)
+run([str(T), "new", "stuck", "--model", "p/m1", "--id", "ses_stuck"], FAKE_STUCK="ses_stuck")
+rc, out, err = run([str(T), "stop", "ses_stuck"])
+check("stop: 로딩 교착이면 exit 1(#51)", rc, 1); has("stop: 아직 busy 안내", "로딩 중이라 중단할 수 없습니다", err)
+rc, out, err = run([str(T), "stop", "ses_stuck", "--force"])
+check("stop --force: kill 로 중단(#51)", (rc, out.strip()), (0, "loading 교착 — kill(세션 삭제)로 중단: ses_stuck"))
+run([str(T), "new", "s2", "--model", "p/m1", "--id", "ses_stuck2"], FAKE_STUCK="ses_stuck2")
+run([str(T), "new", "stuck4", "--model", "p/m1", "--id", "ses_fresh"])   # --force kill 로 지워졌으니 다시 만든다(실행 중 세션)   # 이번에는 실행이 있어 interrupt 가 성공(평면 응답)
+rc, out, err = run([str(T), "stop", "ses_fresh"])
+check("stop: 평면 {interrupted:true} 도 성공(#51)", (rc, out.strip()), (0, "interrupted"))
+has("info: 로딩 교착 표기(#51)", "state  : loading(", run([str(T), "info", "ses_stuck2"])[1])
+
 # 11) graph.sh: 자유 팬아웃/팬인 — lines → map → reduce(--group) + file → map(--repeat) → reduce(다이아몬드)
 G = os.path.join(skill, "scripts", "graph.sh")
 open(os.path.join(work, "todo.txt"), "w").write("첫째 할 일\n# 주석\n둘째 할 일\n셋째 할 일\n")
@@ -340,6 +394,17 @@ check("graph: 정의 안 된 입력 노드 → exit 1", rc, 1); has("graph: 사�
 open(os.path.join(work, "cycle.spec"), "w").write('a = reduce b "q"\nb = file note.txt\n')
 rc, out, err = run([G, "plan", os.path.join(work, "cycle.spec"), "--models", "p/m1"])
 check("graph: 입력이 뒤에 정의된 순서(전방 참조) 거절", rc, 1)
+
+# 12) 세션 추출 본문(INFO_PY — 로딩 교착 표기, #51)
+info = re.search(r"INFO_PY='\n(.*?)\n'\n", (skill / "scripts" / "team.sh").read_text(), re.S).group(1)
+def info_of(d):
+    sys.argv = ["x"]; sys.stdin = io.StringIO(json.dumps({"data": d})); buf = io.StringIO()
+    with contextlib.redirect_stdout(buf): exec(info, {"__name__": "x"})
+    return {l.split(":", 1)[0].strip(): l.split(":", 1)[1] for l in buf.getvalue().strip().splitlines() if ":" in l}
+busy = {"id": "ses_i", "time": {"busy": 10}, "tokens": {}}
+check("info 본문: busy + tokens 0 → loading(#51)", info_of(busy)["state"].strip()[:8], "loading(")
+check("info 본문: tokens 있으면 running", info_of(dict(busy, tokens={"input": 5}))["state"].strip(), "running")
+check("info 본문: idle", info_of({"id": "ses_i", "time": {"busy": 10, "idle": 11}, "tokens": {}})["state"].strip(), "idle")
 
 shutil.rmtree(work, ignore_errors=True)
 fails = res.count(False)
