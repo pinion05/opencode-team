@@ -165,6 +165,10 @@ two='[{"time": {"created": 1}, "type": "assistant", "content": [{"type": "tool",
 want_two=$'0|--- assistant\n  [tool a] {"command": "x"} → completed exit 0: OK1\n  [tool b] {"command": "y"} → completed exit 2: no dir'
 check "read 본문: --tools 같은 모양 도구 2개 모두 상태·출력 표시(#58)" "$(runout READ_AWK "$two" last 1 1)" "$want_two"
 
+in90="$(printf 'a%.0s' {1..90})"; in81="$(printf '가%.0s' {1..81})"; in80="$(printf 'b%.0s' {1..80})"
+check "inbox 본문: 80자 넘으면 79자+… 로 잘림 표시(#60)" "$(rawout INBOX_AWK "{\"data\": [{\"id\": \"m1\", \"type\": \"user\", \"payload\": {\"text\": \"sleep 90 ${in90}-END\"}}]}")" "0|m1 user None | sleep 90 $(printf 'a%.0s' {1..70})…"
+check "inbox 본문: 한글은 문자 수로 79자+…, 80자 이하는 그대로(#60)" "$(rawout INBOX_AWK "{\"data\": [{\"id\": \"m2\", \"type\": \"user\", \"payload\": {\"text\": \"${in81}-END\"}}, {\"id\": \"m3\", \"type\": \"user\", \"payload\": {\"text\": \"$in80\"}}]}")" "0|m2 user None | $(printf '가%.0s' {1..79})…"$'\n'"m3 user None | $in80"
+
 echo "---- unit: pass=$PASS fail=$FAIL"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$W"
 [ "$FAIL" -eq 0 ]

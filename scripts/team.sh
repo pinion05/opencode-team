@@ -316,7 +316,7 @@ BEGIN {
     if (d < 0 || NT[d] != "array") exit 0
     for (i = 1; i <= NN[d]; i++) {
         x = NC[d, i]; tx = jc1(jc1(x, "payload"), "text"); if (!truthy(tx)) tx = jc1(x, "text")
-        txt = cut8(sval(tx, ""), 80); gsub(/\n/, " ", txt)
+        txt = sval(tx, ""); gsub(/\n/, " ", txt); if (ulen(txt) > 80) txt = cut8(txt, 79) "…"
         printf "%s %s %s | %s\n", pyget(jc1(x, "id")), pyget(jc1(x, "type")), pyget(jc1(x, "delivery")), txt
     }
 }
