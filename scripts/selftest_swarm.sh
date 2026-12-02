@@ -158,6 +158,10 @@ has "wait: 변화 있으면 진행 중(#61)" "진행 중(토큰 변화 있음)" 
 run "$T" wait ses_waitto --timeout 2
 check "wait: 타임아웃이 아니면 안내 없음(#61)" "$RC $ERR" "0 "
 
+run "$SW" spawn "$chunks" "$chunks" --dry-run --tag t9 --models p/m1 --parent ses_root
+check "spawn: 위치 인자 2개 → 거절(앞 파일이 조용히 버려지지 않음, #67)" "$RC" 1; has "spawn: 파일 하나만 안내(#67)" "하나만" "$ERR"
+run "$SW" status t4 extra --parent ses_root
+check "status: 위치 인자 2개 → 거절(#67)" "$RC" 1
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"
@@ -295,6 +299,7 @@ b = map a "q" --cap' "--cap 에 값이 필요합니다"
 vcheck apmap 'a = file note.txt
 b = map a "q" --allow-partial' "--allow-partial 은 reduce 전용"
 vcheck hangul '한글 = file note.txt' "id 는 영문·숫자·_ 만"
+vcheck twowords 'map rg = map qg "q"' "'=' 앞에는 id 하나만"
 vcheck fwd 'a = reduce b "q"
 b = file note.txt' "전방 참조·순환은 안 된다"
 vcheck cycle 'a = reduce a "q"' "전방 참조·순환은 안 된다"

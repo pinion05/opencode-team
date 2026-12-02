@@ -51,7 +51,7 @@ parse() {
       --dry-run) DRY=1; shift;;
       --allow-empty) AE=1; shift;;
       -*) err "unknown flag $1";;
-      *) FILE="$1"; shift;;
+      *) [ -z "$FILE" ] || err "위치 인자(chunks 파일 또는 tag)는 하나만 받는다 — 두 번째: $1"; FILE="$1"; shift;;
     esac
   done
 }

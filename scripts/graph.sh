@@ -6,8 +6,9 @@ usage() {
 usage:
   graph.sh run <spec.txt> [옵션]    실행. 끝나면 최종 노드(어느 노드의 입력도 아닌 것)의 출력을 찍는다. 실패가 있으면 exit 1
   graph.sh plan <spec.txt>          계획만: 노드별 항목 수·워커 수·최종 노드 표시(세션 안 생김)
-    --cap N(기본 15)  --models a,b  --agent general|explore  --max-parallel K(기본 25)  --timeout S(기본 300)
-    --keep(워커 세션을 안 지움)  --quiet(최종 출력 대신 파일 경로만)  --work <dir>  --run-id NAME(기본: 시각_pid)
+    --cap N(기본 15, 워커 출력 줄 수 상한)  --models a,b  --agent general|explore  --max-parallel K(기본 25)
+    --timeout S(기본 300, 워커 1개를 기다리는 한도 — 전체 시간은 노드·웨이브 수만큼 곱해진다)
+    --keep(워커 세션을 안 지움. 기본은 완료 즉시 삭제 — 끝낸 워커에 사후 info/read/say 하려면 필요)  --quiet(최종 출력 대신 파일 경로만)  --work <dir>  --run-id NAME(기본: 시각_pid)
 spec: 한 줄에 <id> = <op> <입력…> "<지시>" [옵션]. 위에서부터 실행되므로 입력 노드가 먼저 와야 한다(전방 참조·순환 거절).
   split <파일> <N>        파일을 N 등분(빈 줄 경계) → 항목 N개      lines <파일>   비어 있지 않은 줄 = 항목(# 시작 줄 제외)
   file  <파일>            파일 전체 = 항목 1개
@@ -102,6 +103,7 @@ BEGIN { US = sprintf("%c", 31); BOM = sprintf("%c%c%c", 239, 187, 191); DEL = sp
     }
     if (!ok) {
         idpart = line; k = index(idpart, "="); if (k) idpart = substr(idpart, 1, k - 1); idpart = trim(idpart)
+        if (k && idpart ~ WSCLASS) die("'=' 앞에는 id 하나만(공백 없이) — 한 줄에 노드 하나, '<id> = <op> …': " pyrepr(cut8(idpart, 20)))
         if (!isid(idpart)) die("id 는 영문·숫자·_ 만 쓴다('<id> = <op> …'): " pyrepr(cut8(idpart, 20)))
         die("'<id> = <op> …' 형식이어야 한다: " pyrepr(cut8(line, 40)))
     }
