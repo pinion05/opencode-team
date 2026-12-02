@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# selftest.sh — team.sh 회귀 테스트(엣지케이스 배터리). 토큰이 드는 검사는 저가 모델 1개 세션만 쓴다.
+# selftest.sh — team.sh 회귀 테스트(엣지케이스 배터리). 토큰이 드는 검사는 저가 모델 1개 세션만 쓴다. python·jq 없이 돈다(파싱은 공용 JSON 라이브러리).
 # usage: bash scripts/selftest.sh [--full] [--model provider/model] [--keep]
 #   기본: 모델 호출 0 검사(즉시, 무료).  --full: 모델 호출 검사 포함(무료 라우터는 예산 소진 시 exit 2).
 set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)/team.sh"; SW="$(dirname "$T")/swarm.sh"; G="$(dirname "$T")/graph.sh"
+. "$(dirname "$T")/json.sh"   # 공용 JSON 라이브러리(jget/jlist/jcount) — 회귀 테스트도 python 없이 응답을 읽는다
 cd "$(dirname "$0")/.." || exit 1          # 상대경로 검사 기준
 W=${TMPDIR:-/tmp}/opencode-selftest; mkdir -p "$W"
 MODEL="${SELFTEST_MODEL:-$(TEAM_QUIET=1 "$T" model test 2>/dev/null)}"   # model.config 의 SELFTEST_MODEL (env/--model 이 우선)
@@ -39,10 +40,10 @@ cleanup() {
 trap cleanup EXIT
 LAST=""; mk() { LAST="$("$T" new "$1" --id "$2" --model "$MODEL" "${@:3}" 2>&1)" && MADE+=("$LAST"); }   # 서브셸에서 부르지 말 것(MADE 가 닿지 않음)
 fails() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name" "expected non-zero exit"; else ok "$name"; fi; }
-idles() { raw session.message.list --param "sessionID=$1" --param type=idle --param limit=50 | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data",[])))'; }
+idles() { local n; n="$(raw session.message.list --param "sessionID=$1" --param type=idle --param limit=50 | jcount .data 2>/dev/null)" || n=0; echo "$n"; }
 
 echo "== 유닛 (say/read 메시지 추출, 모델 호출 없음) =="
-unit_out="$(python3 "$(dirname "$T")/selftest_unit.py" "$T")"
+unit_out="$(bash "$(dirname "$T")/selftest_unit.sh" "$T")"
 printf '%s\n' "$unit_out"
 PASS=$((PASS + $(printf '%s\n' "$unit_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$unit_out" | grep -c '^FAIL')))
 
@@ -73,7 +74,7 @@ check "spawn --chunk-dir: 100조각 이상 번호순(#26)" "chunk_11.txt|chunk_1
 has "models: 프리셋 목록은 비어도 계속 출력(#23)" "이름에" "$("$SW" models 2>&1)"
 
 echo "== 유닛: swarm 오케스트레이션 · send 재시도 (가짜 서버, 모델 호출 없음) =="
-swarm_out="$(python3 "$(dirname "$T")/selftest_swarm.py" "$(cd "$(dirname "$0")/.." && pwd)")"
+swarm_out="$(bash "$(dirname "$T")/selftest_swarm.sh" "$(cd "$(dirname "$0")/.." && pwd)")"
 printf '%s\n' "$swarm_out" | grep -v '^----'
 PASS=$((PASS + $(printf '%s\n' "$swarm_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$swarm_out" | grep -c '^FAIL')))
 
@@ -127,12 +128,12 @@ check "new: 같은 id 재호출 = 멱등" "$A" "$("$T" new "다른 제목" --id 
 check "new: 멱등 — 제목 안 바뀜" "$TITLE" "$("$T" info "$A" | sed -n 's/^title  : //p')"
 
 echo "== 동일성 (API vs subagent 도구, 생성만 — 모델 호출 없음) =="
-jget() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d}))' "$1" 2>/dev/null; }
-NP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api default","agent":"general"}' | jget 'd["data"]["id"]'); [ -n "$NP" ] && MADE+=("$NP")
-v=$(raw session.get --param "sessionID=$NP" | jget '(d["data"].get("model") or {}).get("id")'); check "API 자식: 모델 미지정 → 빈(실행 때 config 기본)" "None" "$v"
-v=$(raw session.get --param "sessionID=$NP" | jget 'd["data"].get("permissions")'); check "API 자식: 권한 미상속(키 없음)" "None" "$v"
-PP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api perms","agent":"general","permissions":[{"action":"browser","resource":"*","effect":"allow"}]}' | jget 'd["data"]["id"]'); [ -n "$PP" ] && MADE+=("$PP")
-v=$(raw session.get --param "sessionID=$PP" | jget '",".join(p.get("effect","") for p in d["data"].get("permissions") or [])'); check "API 자식: permissions 명시 → 반영" "allow" "$v"
+jgetn() { local v; v="$(jget "$1" 2>/dev/null)" || { echo None; return; }; echo "$v"; }   # 없는 키는 None (예전 python 버전의 .get() 관례)
+NP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api default","agent":"general"}' | jget .data.id); [ -n "$NP" ] && MADE+=("$NP")
+v=$(raw session.get --param "sessionID=$NP" | jgetn .data.model.id); check "API 자식: 모델 미지정 → 빈(실행 때 config 기본)" "None" "$v"
+v=$(raw session.get --param "sessionID=$NP" | jgetn .data.permissions); check "API 자식: 권한 미상속(키 없음)" "None" "$v"
+PP=$(raw session.create -d '{"parentID":"'"$A"'","title":"api perms","agent":"general","permissions":[{"action":"browser","resource":"*","effect":"allow"}]}' | jget .data.id); [ -n "$PP" ] && MADE+=("$PP")
+v=$(raw session.get --param "sessionID=$PP" | jlist '.data.permissions[].effect' 2>/dev/null | paste -sd, -); check "API 자식: permissions 명시 → 반영" "allow" "$v"
 has "PATH 유실에도 OC_BIN 절대경로 해소" "id     :" "$(env PATH=/usr/bin:/bin "$T" info "$A" 2>&1 | head -1)"   # whoami 대신 info — 세션 밖에서도 된다
 
 echo "== 스웜 기본 (swarm.sh, 모델 호출 없음) =="
@@ -171,7 +172,7 @@ if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
 has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 150)"
 check "wait: idle 즉시 반환" "idle" "$("$T" wait "$A" --timeout 20)"
-BIG="START-$(python3 -c 'print(r"가나다 \"q\" \\ $x 🚀" * 1500)')-END"
+BIG="START-$(printf '가나다 \\"q\\" \\\\ $x 🚀%.0s' {1..1500})-END"   # ≈37KB, 따옴표·백슬래시·이모지 섞임(python 버전과 같은 문자열)
 MID=$("$T" send "$A" "$BIG") && has "send: 30k 다중줄 텍스트" "steer" "$MID"
 "$T" wait "$A" --timeout 60 >/dev/null; has "read --all: 큰 텍스트 보존" "-END" "$("$T" read "$A" --all | head -c 400000)"
 # 모델이 "아무 말도 하지 마"를 가끔 어긴다(실측 2회 중 1회) — 순응 의존 검사는 최대 3회 재시도.
@@ -184,11 +185,11 @@ if [ "$r" -eq 1 ]; then
 else
   echo "SOFT  say: 텍스트 없는 응답 → 모델이 3회 모두 빈 답을 만들지 못함: out=[$(printf '%s' "$o" | head -c 60)]"
 fi
-BRK=$(raw session.create -d '{"title":"broken","agent":"general","model":{"providerID":"nope","id":"nope"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])'); MADE+=("$BRK")
+BRK=$(raw session.create -d '{"title":"broken","agent":"general","model":{"providerID":"nope","id":"nope"}}' | jget .data.id); MADE+=("$BRK")
 o=$("$T" say "$BRK" "hi" --timeout 60 2>&1); r=$?; [ $r -eq 1 ] && has "say: 고장 모델 → run failed" "run failed" "$o" || bad "say: 고장 모델 → run failed" "rc=$r out=[$o]"
 has "info: last run 실패 표시" "last run: failed" "$("$T" info "$BRK")"
 
-BC=$(raw session.create -d '{"parentID":"'"$A"'","title":"broken child","agent":"general","model":{"providerID":"nope","id":"nope"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])'); [ -n "$BC" ] && MADE+=("$BC")
+BC=$(raw session.create -d '{"parentID":"'"$A"'","title":"broken child","agent":"general","model":{"providerID":"nope","id":"nope"}}' | jget .data.id); [ -n "$BC" ] && MADE+=("$BC")
 "$T" send "$BC" "hi" --id "msg_${TAG}_bc" >/dev/null 2>&1; sleep 2
 has "고장 모델 자식: info 에 failed" "last run: failed" "$("$T" info "$BC")"
 
@@ -212,7 +213,7 @@ check "inbox: 전달 후 비어 있음" "0" "$("$T" inbox "$A" | wc -l | tr -d '
 IDEM="msg_${TAG}_idem"; n0=$(idles "$A"); r1=$("$T" send "$A" "IDEM first" --id "$IDEM"); "$T" wait "$A" --timeout 60 >/dev/null
 r2=$("$T" send "$A" "IDEM again" --id "$IDEM"); sleep 1
 has "멱등 msg id: 원본 반환(새 메시지 없음)" "$IDEM" "$r2"
-check "멱등 msg id: 메시지 중복 없음" "1" "$(raw session.message.list --param "sessionID=$A" --param type=user --param limit=200 | python3 -c 'import json,sys; print(sum(1 for m in json.load(sys.stdin).get("data",[]) if m.get("id")=="'"$IDEM"'"))')"
+check "멱등 msg id: 메시지 중복 없음" "1" "$(raw session.message.list --param "sessionID=$A" --param type=user --param limit=200 | jlist '.data[].id' 2>/dev/null | grep -cxF -- "$IDEM")"
 check "멱등 msg id: 그래도 세션은 1회 깨어남" "$((n0+2))" "$(idles "$A")"
 "$T" cancel "$A" "$IDEM" >/dev/null 2>&1 && ok "cancel: 이미 전달된 항목 = no-op" || bad "cancel: 이미 전달된 항목 = no-op" "에러"
 has "queue: idle 세션엔 즉시 전달" "QUEUE_OK" "$("$T" say "$A" 'Reply exactly: QUEUE_OK' --queue --timeout 150)"
@@ -244,7 +245,7 @@ has "swarm status: 직후엔 running" "running" "$("$SW" status "$SR" --parent "
 "$T" wait "ses_swarm_${SR}_1" --timeout 150 >/dev/null; "$T" wait "ses_swarm_${SR}_2" --timeout 150 >/dev/null
 o=$("$SW" status "$SR" --parent "$RT"); has "swarm status: 완료 후 idle" "idle" "$o"; has "swarm status: 마지막 실행 succeeded" "succeeded" "$o"; has "swarm status: 집계 줄" "성공 2" "$o"
 has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${SR}_1")"
-ucount() { raw session.message.list --param "sessionID=$1" --param type=user --param limit=50 | python3 -c 'import json,sys; print(sum(1 for m in json.load(sys.stdin).get("data",[])))'; }
+ucount() { local n; n="$(raw session.message.list --param "sessionID=$1" --param type=user --param limit=50 | jcount .data 2>/dev/null)" || n=0; echo "$n"; }
 u0="$(ucount "ses_swarm_${SR}_1")"
 o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 2>/dev/null)
 check "swarm 재실행(같은 tag): 자식 수 불변" "2" "$("$T" ls --parent "$RT" --search "[$SR] #" | wc -l | tr -d ' ')"
@@ -280,7 +281,18 @@ if [ $SESS = 1 ]; then
 else
   has "세션 밖: whoami 는 명확히 거부" "OPENCODE_SESSION_ID 가 없습니다" "$("$T" whoami 2>&1)"
 fi
-has "python3 부재: 명확한 에러로 즉시 종료(이슈 #7)" "python3 가 필요합니다" "$(TEAM_PYTHON=nosuchpython3 "$T" info "$A" 2>&1)"
+# python·jq·node·perl 없는 PATH 로도 돈다 — 파싱은 전부 공용 awk 라이브러리라 설치 요구는 opencode CLI 하나다. 허용 도구만 심볼릭 링크로 모은 디렉터리를 PATH 로 준다.
+PB="$W/bin"; rm -rf "$PB"; mkdir -p "$PB"
+for c in bash env ln awk sed grep tr cut head tail sort paste wc date timeout mktemp od seq cat sleep dirname basename realpath find mkdir rm cp ls rmdir; do p="$(command -v "$c" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$PB/$c"; done   # ln 까지 있어야 이 목록 자체를 만들 수 있다(제한된 PATH 안에서 재실행해도 된다)
+ln -s "$OC_BIN" "$PB/opencode"
+check "python 없는 PATH: python3·jq·node·perl 이 실제로 안 보인다" "" "$(env PATH="$PB" bash -c 'command -v python3 jq node perl' 2>/dev/null)"
+has "python 없는 PATH: model all" "swarm   :" "$(env PATH="$PB" "$T" model all 2>&1)"
+has "python 없는 PATH: info" "title  : $TITLE" "$(env PATH="$PB" "$T" info "$A" 2>&1)"
+has "python 없는 PATH: ls --search" "ses_${TAG}_s" "$(env PATH="$PB" "$T" ls --roots --search "$TAG searchme" --limit 100 2>&1)"
+LAST="$(env PATH="$PB" "$T" new "nopython PATH 🚀 \"q\"" --id "ses_${TAG}_np" 2>&1)"; [[ "$LAST" == "ses_${TAG}_np" ]] && { MADE+=("$LAST"); ok "python 없는 PATH: new"; } || bad "python 없는 PATH: new" "$LAST"
+has "python 없는 PATH: new 한글·이모지·따옴표 제목 보존" "title  : nopython PATH 🚀 \"q\"" "$(env PATH="$PB" "$T" info "ses_${TAG}_np" 2>&1)"
+F="$W/fakest"; rm -rf "$F"; mkdir -p "$F"   # read·say 의 파서 경로는 가짜 서버로(모델 호출 없음)
+has "python 없는 PATH: read(가짜 서버)" "ACK results=0" "$(env PATH="$PB" OC_BIN="$(dirname "$T")/selftest_fake_opencode.sh" FAKE_STATE="$F" bash -c '"$0" new t --model p/m1 --id ses_np >/dev/null && "$0" send ses_np "hi" --id m1 >/dev/null && "$0" read ses_np' "$T" 2>&1)"
 has "say: --timeout 검증(이슈 #6)" "--timeout 은 1 이상의 정수" "$("$T" say "$A" x --timeout abc 2>&1)"
 fails "wait: --timeout 0" $T wait "$A" --timeout 0
 fails "wait: --timeout -5" $T wait "$A" --timeout -5
@@ -291,11 +303,8 @@ fails "send: 빈 텍스트" $T send "$A" ""
 fails "notify: 빈 텍스트" $T notify "$A" ""
 fails "say: 빈 텍스트" $T say "$A" ""
 if [ "$FULL" = 1 ]; then
-ARC=$(timeout 90 opencode run --archived --format json -m "$MODEL" 'Reply exactly: ARC' 2>/dev/null | python3 -c '
-import json,sys
-for l in sys.stdin:
-    try: e=json.loads(l)
-    except Exception: continue
-    if e.get("type")=="text": print(e["sessionID"]); break'); MADE+=("$ARC")
+  # opencode run 의 jsonl 스트림(한 줄 = JSON 문서)에서 첫 text 이벤트의 sessionID. JSON 이 아닌 줄은 건너뛴다.
+  ARC=$(timeout 90 opencode run --archived --format json -m "$MODEL" 'Reply exactly: ARC' 2>/dev/null | while IFS= read -r l; do
+    [ "$(jget .type 2>/dev/null <<<"$l")" = text ] && { jget .sessionID 2>/dev/null <<<"$l"; break; }; done); [ -n "$ARC" ] && MADE+=("$ARC")
 has "archived 세션에도 say 동작" "UNARCH_OK" "$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 150)"
 fi
