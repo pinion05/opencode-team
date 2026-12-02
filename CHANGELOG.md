@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.3 — 2026-12-02
+
+- **이슈 정리 4차** (#52·#54·#55).
+  - `graph.sh`: `reduce --group K --allow-partial` 에서 살아남은 항목 수가 K 의 배수가 아니면 마지막 그룹이 `AL[]` 범위를 넘어
+    `unbound variable` 로 그래프 전체가 죽던 것(#52) — 그룹 상한을 원래 개수 `M` 대신 실제 남은 개수로.
+  - `swarm.sh status`: 워커 0개 tag(오타·spawn 실패)가 성공 0·실패 0 + exit 0 으로 나와 자동화가 완료로 오인하던 것(#54) —
+    안내 후 exit 1(`--allow-empty` 로만 0), 요약 앞에 `워커 N개` 총계.
+  - `team.sh new`: `agent.list` 가 비는 서버 모드(`--standalone`/stdio)에서 `--agent` 검증이 policies 오진으로 항상 실패하던 것(#55) —
+    빈 목록이면 경고만 하고 생성. `stop` 은 interrupt 호출 실패를 stderr 덤프 대신 상태 판단으로.
+  - selftest: `--group 3` + 1개 누락(#52), 워커 0개 status/--allow-empty(#54), 빈 agent.list(#55) 유닛. 기본 268 · `--full` 331.
+
 ## 1.6.2 — 2026-12-02
 
 - **이슈 정리 3차** (#49·#50·#51, 다른 세션 보고).

@@ -10,7 +10,7 @@
 #       --method "경로·명령"  --cap 15 (출력 줄 캡)   --verdict (정상/이상 판정 요구)   --tag NAME
 #       --parent ses_…       (기본: 내 세션)         --dry-run (프롬프트만 출력)
 #       --title "제목" --ext txt                      (--chunk-dir 전용: 워커 제목 앞부분, 확장자 필터)
-#   swarm.sh status <tag> [--parent ses_…]            워커별 상태(미투입 감지) + 집계(없음·실패 포함)
+#   swarm.sh status <tag> [--parent ses_…] [--allow-empty]  워커별 상태(미투입 감지) + 집계(없음·실패 포함). 워커 0개면 exit 1
 # 발사는 워커별로 격리: 하나가 실패해도 나머지는 진행하고 끝에 "발사 N/M" 과 실패 목록을 찍는다(실패 시 exit 1).
 # 같은 tag 재실행은 이미 투입된 워커를 건너뛰고(깨우지 않음) 빠진 것만 채운다. 응답 없음(30s)은 team.sh send 가 --id 로 1회 재시도.
 # chunks.txt: 한 줄에 "제목 :: 담당 내용". '# 으로 시작하는 줄은 무시. 워커는 새 컨텍스트라 배경은 한 줄에 다 실는다.
@@ -27,7 +27,7 @@ err() { echo "[swarm.sh] $*" >&2; exit 1; }
 CMD="$1"; shift
 
 MODELS=(); AGENT=general; BG=""; METHOD=""; CAP=15; VERDICT=0; TAG=""; PARENT="${OPENCODE_SESSION_ID:-}"; DRY=0; FILE=""
-CDIR=""; TASK=""; PREFIX=""; EXT=""
+CDIR=""; TASK=""; PREFIX=""; EXT=""; AE=0
 need() { [ -n "${1:-}" ] || err "$2 에 값이 필요합니다"; }
 parse() {  # parse "$@"
   while [ $# -gt 0 ]; do
@@ -45,6 +45,7 @@ parse() {  # parse "$@"
       --title) need "$2" "$1"; PREFIX="$2"; shift 2;;
       --ext) need "$2" "$1"; EXT="$2"; shift 2;;
       --dry-run) DRY=1; shift;;
+      --allow-empty) AE=1; shift;;
       -*) err "unknown flag $1";;
       *) FILE="$1"; shift;;
     esac
@@ -201,7 +202,7 @@ $(cat "$f")
     ;;
   status)
     parse "$@"
-    TAG="${TAG:-$FILE}"; [ -n "$TAG" ] || err "usage: swarm.sh status <tag> [--parent ses_…]"
+    TAG="${TAG:-$FILE}"; [ -n "$TAG" ] || err "usage: swarm.sh status <tag> [--parent ses_…] [--allow-empty]"
     [ -n "$PARENT" ] || err "세션 안에서 실행하세요 또는 --parent 지정"
     re='^([^[:space:]]+)[[:space:]]+(idle|running)[[:space:]]+[^[:space:]]+[[:space:]]+(.*\['"$TAG"'\] #([0-9]+).*)$'   # 워커 번호는 제목 "[tag] #n" 에서
     ordered=(); ns=(); ni=0; nr=0; nf=0; no=0
@@ -222,6 +223,8 @@ $(cat "$f")
       printf '%-32s %-8s %s | %s\n' "$id" "$st" "$title" "$last"
     done < <(printf '%s\n' "${ordered[@]:-}" | sort -n)
     missing="$(gaps "${ns[@]:-}")"
-    echo "요약: 미투입 $ni · 없음(생성 실패) ${missing:-없음} · 실행 중 $nr · 성공 $no · 실패 $nf" ;;
+    echo "워커 ${#ns[@]}개 — 요약: 미투입 $ni · 없음(생성 실패) ${missing:-없음} · 실행 중 $nr · 성공 $no · 실패 $nf"
+    # 워커 0개 tag(오타·spawn 실패)는 "완료"와 구분되지 않아 자동화가 성공으로 오인했다(#54) — 실패로 알린다.
+    [ ${#ns[@]} -gt 0 ] || { echo "[swarm.sh] tag '$TAG' 에 해당하는 워커가 없습니다 — spawn 을 했는지/tag 오타를 확인하세요(0 으로 보려면 --allow-empty)" >&2; [ "$AE" = 1 ] && exit 0; exit 1; } ;;
   *) usage;;
 esac

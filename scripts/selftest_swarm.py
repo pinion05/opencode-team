@@ -44,6 +44,8 @@ elif op == "agent.list":
     # 서버 로케이션처럼: 파라미터가 있으면 그 디렉터리에만 에이전트가 있다(없으면 빈 목록 — cwd 스코프, 이슈 #50)
     loc = params.get("location[directory]")
     out = {"data": [{"id": "general"}, {"id": "explore"}]} if loc is None else {"data": [{"id": "general"}]}
+    if env.get("FAKE_AGENT_EMPTY"):   # --standalone 서버처럼 항상 0개(#55)
+        out = {"data": []}
 elif op == "session.create":
     sid = body.get("id") or "ses_%d" % (len(sess) + 1)
     if sid in sess:   # 진짜 서버처럼 멱등 — 이미 있으면 그대로 반환(메시지도 그대로)
@@ -190,6 +192,13 @@ has("status: 요약 줄에 미투입 1", "미투입 1", out)
 check("status: 번호순 정렬", [l.split()[0] for l in out.splitlines() if l.startswith("ses_")], ["ses_swarm_t4_%d" % i for i in (1, 2, 3)])
 rc, out, err = run([str(SW), "status", "t3", "--parent", "ses_root"])
 has("status: 없음(생성 실패) 감지", "없음(생성 실패) #2", out)
+# 워커 0개 tag(오타·spawn 실패) — "완료 성공"으로 오인하지 않는다(#54)
+rc, out, err = run([str(SW), "status", "bhtst", "--parent", "ses_root"])
+check("status: 워커 0개 tag → exit 1(#54)", rc, 1); has("status: 0개 안내", "에 해당하는 워커가 없습니다", err)
+check("status: 워커 0개 요약에 0개", True, "워커 0개" in out)
+rc, out, err = run([str(SW), "status", "bhtst", "--parent", "ses_root", "--allow-empty"])
+check("status: --allow-empty 면 0(#54)", rc, 0)
+has("status: 정상 tag 총계 표시", "워커 3개", run([str(SW), "status", "t4", "--parent", "ses_root"])[1])
 
 # 6) --chunk-dir: 파일 1개 = 워커 1개, 본문 인라인, 빈 파일·숨김 파일 제외
 d = work / "chunks"; d.mkdir()
@@ -279,7 +288,11 @@ check("new --model: 없으면 여전히 거절(#50)", rc, 1); has("new --model: 
 rc, out, err = run([str(T), "new", "empty", "--model", "q/m1", "--id", "ses_el_c"], FAKE_MODEL_LIST_EMPTY="1")
 check("new --model: CLI 에 없는 provider 거절(#50)", rc, 1); has("new --model: provider 없음 안내", "provider 없음: q", err)
 
-# 10d) stop: interrupt 가 "대상 없음"인데 세션이 busy(로딩 교착)면 성공으로 보고하지 않는다(#51)
+# 10d) agent.list 가 비어도(standalone 모드, #55) --agent 검증만 건너뛰고 생성한다
+rc, out, err = run([str(T), "new", "emptyagent", "--model", "p/m1", "--id", "ses_ae"], FAKE_AGENT_EMPTY="1")
+check("new: agent.list 0개 → 경고 후 생성(#55)", (rc, out.strip()), (0, "ses_ae")); has("new: 0개 안내에 policies 오진 없음", "agent.list 가 비어 있어", err)
+check("new: 0개 안내에 policies 없음", "policies" in err, False)
+# 10e) stop: interrupt 가 "대상 없음"인데 세션이 busy(로딩 교착)면 성공으로 보고하지 않는다(#51)
 run([str(T), "new", "stuck", "--model", "p/m1", "--id", "ses_stuck"], FAKE_STUCK="ses_stuck")
 rc, out, err = run([str(T), "stop", "ses_stuck"])
 check("stop: 로딩 교착이면 exit 1(#51)", rc, 1); has("stop: 아직 busy 안내", "로딩 중이라 중단할 수 없습니다", err)
@@ -345,6 +358,15 @@ m1 = [t for s_, t in st()["prompts"] if s_ == "ses_gt5_mid_1"][0]
 has("graph --allow-partial: 리듀서 출력이 최종까지 전달(final 은 mid 1 + rev 2 = 3개)", "ACK results=3", out)
 check("graph --allow-partial: 빠진 입력은 프롬프트에 없음(센티널 없음)", ("(없음" in m1, "ACK item: 첫째 할 일" in m1, "ACK item: 셋째 할 일" in m1), (False, True, True))
 has("graph --allow-partial: 누락은 한 줄로만 알림", "원래 입력 3개 중 1개는 워커 실패로 빠져 있다", m1)
+# #52: reduce --group + --allow-partial 에서 살아남은 수가 group 배수가 아니어도 크래시하지 않는다
+open(spec, "w").write(SPEC0.replace("--group 2", "--group 3 --allow-partial"))
+rc, out, err = run([G, "run", spec, "--work", gw + "g3", "--models", "p/m1", "--run-id", "t7"], FAKE_FAIL_SEND="ses_gt7_s1_2")
+check("graph #52: group 3 + 1개 누락 → unbound variable 없이 종료", "unbound variable" in err, False)
+check("graph #52: exit 1(실패 보고)", rc, 1)
+check("graph #52: 살아남은 2개는 그룹 1개로", [s_ for s_, t in st()["prompts"] if s_ == "ses_gt7_mid_1"] != [], True)
+m3 = [t for s_, t in st()["prompts"] if s_ == "ses_gt7_mid_1"]
+if m3:
+    check("graph #52: 리듀서가 살아남은 2개(첫째·셋째)만 받음", ("ACK item: 첫째 할 일" in m3[0], "ACK item: 셋째 할 일" in m3[0]), (True, True))
 # #34: 실행 실패(outcome=failed)는 성공으로 세지 않고 오류 문구를 결과로 저장하지 않는다
 open(spec, "w").write(SPEC0)
 rc, out, err = run([G, "run", spec, "--work", gw + "r", "--models", "p/m1", "--run-id", "t6"], FAKE_FAIL_RUN="ses_gt6_s1_2")

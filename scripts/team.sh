@@ -189,16 +189,19 @@ else:
 }
 
 validate_agent() {
-  local out
+  local out rc=0
   out="$(api agent.list | pyin '
 import json, sys
 ids = [a["id"] for a in json.load(sys.stdin).get("data", [])]
-if not ids:
-    sys.exit("agent.list 가 비어 있습니다(0개) — opencode.json 의 policies 에 skill.use allow 규칙이 있으면 에이전트 목록이 비는 사례가 보고됐다(이슈 #11). 그 규칙을 뺀 뒤 다시 시도")
-if sys.argv[1] not in ids and os.environ.get("AGENT_LOC") != sys.argv[2]:   # 응답이 다른 로케이션에서 온 경우(파라미터 무시)는 원래 검증을 믿는다
-    sys.exit(3)
+if sys.argv[1] not in ids:
     sys.exit("agent 없음: %s (가능: %s)" % (sys.argv[1], ", ".join(ids)))
-' "$1" 2>&1)" || err "$out"
+' "$1" 2>&1)" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  # 빈 목록은 환경 탓인 경우가 많다(#55: --standalone/stdio 서버는 agent.list 가 항상 0) — 거절 대신 경고하고 생성한다.
+  if api agent.list | "$PY" -c 'import json,sys; sys.exit(0 if not json.load(sys.stdin).get("data") else 1)' 2>/dev/null; then
+    echo "[team.sh] agent.list 가 비어 있어 --agent 검증을 건너뜁니다 — 이 서버 모드에서는 장기 서버(opencode serve)·agents 설정을 확인하세요" >&2; return 0
+  fi
+  err "$out"
 }
 
 # 세션 id 위치 인자 검증 (빈 값 또는 ses_ 접두 아님). 한 줄 함수로 쓰면 bash 파서가 깨지므로(실측) 여러 줄로.
@@ -520,7 +523,7 @@ for j in json.load(sys.stdin).get("data", []):
     [ ${#POS[@]} -ge 1 ] || err "usage: stop <ses_id> [--force]"
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
-    ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}')"
+    ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}' 2>/dev/null)" || ic=''   # 실패 사유는 아래 세션 상태로 판단한다
     # 응답 shape 이 환경마다 다르다: {"interrupted":true} 평면(실측 2.4.3) 또는 {"data":{"interrupted":…}} 래핑. interrupted=false 만 실패로 본다.
     [ "$(printf '%s' "$ic" | "$PY" -c 'import json,sys; d = json.load(sys.stdin); d = d.get("data", d) if isinstance(d, dict) else {}; print("false" if isinstance(d, dict) and d.get("interrupted") is False else "ok")' 2>/dev/null)" != false ] \
       && { echo "interrupted"; exit 0; }

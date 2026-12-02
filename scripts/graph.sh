@@ -295,10 +295,11 @@ for i in "${!N_ID[@]}"; do
         if [ "$missing" -gt 0 ] && ! has_opt "$opts" --allow-partial; then
           fail "$id: 입력 ${missing}/${M}개 없음(상위 워커 실패) — reduce 워커 $total개를 띄우지 않음(부분 진행은 --allow-partial)"; COUNT[$id]=0; continue
         fi
-        if [ "$missing" -gt 0 ]; then total=$(( (M - missing + group - 1) / group )); COUNT[$id]=$total; fi
+        if [ "$missing" -gt 0 ]; then total=$(( (${#AL[@]} + group - 1) / group )); COUNT[$id]=$total; fi
         BK=(); BP=()
+        nal=${#AL[@]}   # 그룹 루프 상한은 살아남은 항목 수 — 원래 M 으로 돌면 누락 후 마지막 그룹이 AL 범위를 넘는다(#52)
         for ((g = 1; g <= total; g++)); do
-          RL=(); RV=(); for ((k = (g - 1) * group + 1; k <= g * group && k <= M; k++)); do RL+=("${AL[$((k - 1))]}"); RV+=("${AV[$((k - 1))]}"); done
+          RL=(); RV=(); for ((k = (g - 1) * group + 1; k <= g * group && k <= nal; k++)); do RL+=("${AL[$((k - 1))]}"); RV+=("${AV[$((k - 1))]}"); done
           if [ "$(printf '%s\n' "${RV[@]}" | wc -c)" -gt 60000 ]; then err "$id #$g: 집계 입력이 너무 큼(>60KB) — --group 으로 나누거나 앞 단계 --cap 을 줄여라"; fi
           BK+=("$g"); BP+=("$(reduce_prompt "$prompt" "$cap" "$( [ "$missing" -gt 0 ] && echo "$M" || echo "" )")")
         done
