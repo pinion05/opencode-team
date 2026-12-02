@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/github/v/tag/pinion05/opencode-team?style=flat-square" alt="version"></a>
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
-  <img src="https://img.shields.io/badge/selftest-292%20checks-2ea44f?style=flat-square" alt="selftest">
+  <img src="https://img.shields.io/badge/selftest-354%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
   <br/>
   <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
@@ -108,7 +108,7 @@ $G plan g.spec && $G run g.spec   # run 은 셸 도구의 background 로
 
 **블라인드 테스트.** 스킬 §6만 읽은 서브에이전트가, 지시 없이, 형제를 찾아 메시지를 보냈고 수신자의 보고가 부모에게 돌아왔다. 왕복이 성립한다.
 
-**292개 회귀 검사.** 모델 호출 없이 약 50초에 돌아가는 229개가 기본이고(세션 없는 CI·도커에서도 돈다 — 세션 의존 검사는 SKIP), `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
+**354개 회귀 검사.** python·jq 없이, 모델 호출 없이 약 50초에 354개가 돈다(세션 없는 CI·도커에서도 돈다 — 세션 의존 검사는 SKIP), `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
 
 **자주 틀리는 것들 - 미리 알려준다:**
 
@@ -129,7 +129,7 @@ $G plan g.spec && $G run g.spec   # run 은 셸 도구의 background 로
 
 | | |
 |---|---|
-| **설치되는 프로그램 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, `python3`, coreutils 뿐. 플러그인·MCP 서버도 없다. |
+| **설치되는 프로그램 0** | `git clone` 이 전부. npm·pip·jq·curl 없음 - 쓰는 건 `opencode` CLI, coreutils, awk 뿐. python·jq·node 도, 플러그인·MCP 서버도 없다. |
 | **백그라운드 데몬 0** | 상시 떠 있는 프로세스가 없다. 명령은 불렸을 때만 돌고 끝난다. 워커는 OpenCode 세션이지 이 스킬의 데몬이 아니다. |
 | **hook 0** | OpenCode 플러그인 hook(event)을 하나도 등록하지 않는다. 프롬프트·도구 호출·세션 이벤트마다 끼어드는 코드가 없다. |
 | **매턴 시스템 프롬프트 오염 0** | 도구 카탈로그에 도구를 하나도 추가하지 않는다 - MCP 서버는 도구 스키마 전체가 매 턴 주입되지만, 이 스킬은 본문이 **호출될 때만** 로드된다. 평소 상시 비용은 스킬 목록의 설명 560 자. |
@@ -170,7 +170,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / cancel / ls / whoami / siblings / info / jobs / stop / kill / model` |
 | [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir` 인라인 청크 |
 | [`scripts/graph.sh`](scripts/graph.sh) | `plan / run` - 팬아웃/팬인 스펙 실행기. 워커는 루트 세션 → 메인에 중간 보고 없음 |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.py`](scripts/selftest_unit.py) · [`selftest_swarm.py`](scripts/selftest_swarm.py) | 회귀 - 기본 229검사(모델 호출 0, 약 50초, 세션 밖에서도 가능) · `--full` 292검사(기본 모델은 `model.config`) / 유닛: say·read 본문 7 + 스웜 오케스트레이션·send 재시도 66 + 그래프 38(가짜 서버) |
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.sh`](scripts/selftest_unit.sh) · [`json.sh`](scripts/json.sh) · [`selftest_swarm.sh`](scripts/selftest_swarm.sh) | 회귀 - 기본 354검사(모델 호출 0, 약 50초, python 없이, 세션 밖에서도 가능) · `--full` 은 모델 호출 검사 포함(기본 모델은 `model.config`) / 유닛: say·read 본문 7 + 스웜 오케스트레이션·send 재시도 66 + 그래프 38(가짜 서버) |
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
 | [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점) |
 
@@ -181,8 +181,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 **검증** - OpenCode 를 올린 뒤 동작이 이상하면:
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 229개, 약 50초 (세션 없는 환경에서도: 세션 의존 검사는 SKIP)
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함(292개), 기본 모델은 model.config 의 SELFTEST_MODEL
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 354개, 약 50초 (세션 없는 환경에서도: 세션 의존 검사는 SKIP)
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함, 기본 모델은 model.config 의 SELFTEST_MODEL
 SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
 ```
 

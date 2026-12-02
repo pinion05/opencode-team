@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.0 — 2026-12-02
+
+- **python3 의존성 제거**(구조 변경이라 major). `team.sh`·`graph.sh` 의 모든 JSON 파싱, `graph.sh` 의 스펙 파서, selftest 하네스
+  (`selftest_unit.py`·`selftest_swarm.py`)가 전부 bash + POSIX awk 로 바뀌었다. 공용 라이브러리는 `scripts/json.awk`(파서·직렬화기) 하나,
+  `scripts/json.sh` 가 `jget`·`jlist`·`jcount`·`jhas`·`jtype`·`jtable`·`jrows`·`jjson`·`jobj`·`jrun` 으로 감싼다(항상 `LC_ALL=C awk`).
+  쓰는 건 `opencode` CLI, coreutils, awk 뿐. `TEAM_PYTHON` 은 사라졌다(python 이 없어도 그대로 돈다).
+- 동작은 그대로: 명령의 출력·종료 코드·에러 문구, selftest 의 PASS 이름 모두 유지. 스펙 파서는 옛 python 파서와 4,500건 무작위 대조 0 차이.
+  504KB 응답 파싱 ≈35ms(mawk 1.3.4).
+- selftest: 기본 **354 통과**(모델 호출 0, 약 50초, 4회 연속 확인). "python 없는 PATH" 검사 7개 추가 — 허용 도구 심링크만 있는 PATH 에서
+  `model`·`info`·`ls`·`new`·`read` 가 돈다. 루트가 100개를 넘는 공용 서버에서 `ls --roots` 검사는 SKIP. `--full` 은 모델 호출 검사 포함
+  (무료 한도 소진 시 exit 2 — 이번 릴리스에서는 한도 소진으로 끝까지 돌리지 못했다, 모델 호출 경로는 실서버 스웜·그래프 24/24 통과).
+- docs: SKILL.md 타임라인 예제를 `jrows` 로, `TEAM_PYTHON` 문구 제거, experiments.md 기록.
+
 ## 1.6.4 — 2026-12-02
 
 - **`stop --force` 의 의미를 되돌림**(관리자 결정). 1.6.2 에서 로딩 교착 세션을 `--force` 로 삭제하도록 확장했던 것을 제거 — `--force` 는
