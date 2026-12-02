@@ -88,6 +88,12 @@ run "$SW" status bhtst --parent ses_root --allow-empty
 check "status: --allow-empty 면 0(#54)" "$RC" 0
 run "$SW" status t4 --parent ses_root
 has "status: 정상 tag 총계 표시" "워커 3개" "$OUT"
+for i in $(seq 1 101); do printf 'T%d :: do thing %d\n' $i $i; done >"$work/big.txt"
+run "$SW" spawn "$work/big.txt" --tag big --models p/m1 --parent ses_root
+has "status: 101 워커 발사(#72)" "발사 101/101" "$ERR"
+run "$SW" status big --parent ses_root
+check "status: 100개 넘는 tag 도 전부 센다(#72)" "$(tf "$(printf '%s' "$OUT" | grep -c '^워커 101개')") $(tf "$(printf '%s' "$OUT" | grep -c '없음(생성 실패) 없음')")" "True True"
+check "status: 창이 가득 차지 않으면 경고 없음(#72)" "$(tf "$(printf '%s' "$ERR" | grep -c '목록 창')")" "False"
 
 d="$work/chunks"; mkdir -p "$d"
 printf '첫째 내용\n둘째 줄\n' >"$d/chunk_01.txt"; printf '둘째 내용\n' >"$d/chunk_02.txt"; : >"$d/chunk_03.txt"; printf '숨김\n' >"$d/.hidden"

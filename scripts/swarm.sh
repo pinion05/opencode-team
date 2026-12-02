@@ -202,11 +202,11 @@ $(cat "$f")
     TAG="${TAG:-$FILE}"; [ -n "$TAG" ] || err "usage: swarm.sh status <tag> [--parent ses_…] [--allow-empty]"
     [ -n "$PARENT" ] || err "세션 안에서 실행하세요 또는 --parent 지정"
     re='^([^[:space:]]+)[[:space:]]+(idle|running)[[:space:]]+[^[:space:]]+[[:space:]]+(.*\['"$TAG"'\] #([0-9]+).*)$'
-    ordered=(); ns=(); ni=0; nr=0; nf=0; no=0
+    lim=1000; ordered=(); ns=(); ni=0; nr=0; nf=0; no=0
     while IFS= read -r row; do
       [ -n "$row" ] || continue
       if [[ "$row" =~ $re ]]; then ordered+=("${BASH_REMATCH[4]}"$'\t'"$row"); else printf '%s\n' "$row"; fi
-    done < <("$T" ls --parent "$PARENT" --search "[$TAG] #" --limit 100)
+    done < <("$T" ls --parent "$PARENT" --search "[$TAG] #" --limit "$lim")
     while IFS=$'\t' read -r n row; do
       [[ "$row" =~ $re ]] || continue
       id="${BASH_REMATCH[1]}"; st="${BASH_REMATCH[2]}"; title="${BASH_REMATCH[3]}"; ns+=("$n")
@@ -221,6 +221,7 @@ $(cat "$f")
     done < <(printf '%s\n' "${ordered[@]:-}" | sort -n)
     missing="$(gaps "${ns[@]:-}")"
     echo "워커 ${#ns[@]}개 — 요약: 미투입 $ni · 없음(생성 실패) ${missing:-없음} · 실행 중 $nr · 성공 $no · 실패 $nf"
+    if [ "${#ns[@]}" -ge "$lim" ]; then echo "[swarm.sh] 목록 창($lim)이 가득 찼다 — 이 tag 의 워커가 더 있을 수 있다. '없음' 은 창 밖으로 잘린 것일 수 있으니 team.sh ls --parent $PARENT --search '[$TAG] #' --limit N 으로 직접 확인하세요" >&2; fi
     [ ${#ns[@]} -gt 0 ] || { echo "[swarm.sh] tag '$TAG' 에 해당하는 워커가 없습니다 — spawn 을 했는지/tag 오타를 확인하세요(0 으로 보려면 --allow-empty)" >&2; [ "$AE" = 1 ] && exit 0; exit 1; } ;;
   *) usage;;
 esac

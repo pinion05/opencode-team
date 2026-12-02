@@ -95,13 +95,15 @@ case "$op" in
     printf '{"data": %s]}\n' "$out" ;;
   session.list)
     pid="${P[parentID]:-}"; [ -n "$pid" ] && [ "$pid" != null ] || pid=""
-    out="["; for p in "$S"/sessions/*; do
+    rows=(); for p in "$S"/sessions/*; do
       [ -d "$p" ] || continue
       par="$(cat "$p/parentID")"
       if [ -z "$pid" ]; then [ "$par" = null ] || continue; else [ "$par" = "\"$pid\"" ] || continue; fi
       if [ -n "${P[search]:-}" ]; then t="$(jget . 2>/dev/null <"$p/title")"; [[ "$t" == *"${P[search]}"* ]] || continue; fi
-      [ "$out" = "[" ] || out+=", "; out+="$(session_json "$p")"
+      rows+=("$(session_json "$p")")
     done
+    lim="${P[limit]:-50}"; [ "$lim" -lt ${#rows[@]} ] && rows=("${rows[@]: -$lim}")
+    out="["; for r in ${rows[@]+"${rows[@]}"}; do [ "$out" = "[" ] || out+=", "; out+="$r"; done
     printf '{"data": %s]}\n' "$out" ;;
   session.get) need_sess; printf '%s\n' "$(jobj "data=$JMARK$(session_json "$(sdir "${P[sessionID]}")")")" ;;
   session.interrupt)
