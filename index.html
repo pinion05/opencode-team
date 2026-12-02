@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>opencode-team: OpenCode 에이전트를 팀으로 만드는 스킬</title>
-<meta name="description" content="OpenCode 세션끼리 메시지를 주고받고 저가 모델 워커를 병렬로 띄우는 오픈소스 스킬. 설치는 git clone 한 줄, 회귀 검사 354개 통과.">
+<meta name="description" content="OpenCode 세션끼리 메시지를 주고받고 저가 모델 워커를 병렬로 띄우는 오픈소스 스킬. 설치는 git clone 한 줄, 회귀 검사 470개 통과.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="opencode-team: OpenCode 에이전트를 팀으로 만드는 스킬">
 <meta property="og:description" content="세션 메시징과 저가 모델 팬아웃·팬인을 한 폴더로. git clone 한 줄로 설치합니다.">
@@ -291,7 +291,7 @@
         <h1 id="hero-h">OpenCode 에이전트 팀 스킬</h1>
         <p class="hero__lead">세션이 서로 메시지를 주고받고, 저가 모델 워커 10개가 21초 만에 요약을 메인으로 돌려줍니다. 설치되는 프로그램, 백그라운드 데몬, hook, 매턴 시스템 프롬프트 주입은 없습니다.</p>
         <div class="btn-row"><a class="btn btn--primary" href="https://github.com/pinion05/opencode-team">스킬 설치하기</a><a class="btn btn--secondary" href="#console">명령어 보기</a></div>
-        <p class="hero__proof">회귀 검사 354개 통과 · OpenCode v2.4.3 에서 실측 · MIT 라이선스</p>
+        <p class="hero__proof">회귀 검사 470개 통과 · OpenCode v2.4.3 에서 실측 · MIT 라이선스</p>
       </div>
       <div class="hero__art span-6 start-7" role="img" aria-label="워커 10개의 세션 목록이 모두 완료 상태이고, 그 위의 카드에 요약 10개가 메인으로 도착한 것이 적힙니다" data-fx="grain-gradient" data-fx-seed="7" data-fx-params='{"contrast": 0.9, "tint": 0.8, "grain": 0.85, "scatter": 0.75, "calm": 0.25, "speed": 0, "grainMotion": 0}'>
         <div class="ly-piece ly-piece--main" aria-hidden="true">
@@ -490,7 +490,7 @@
         <p class="span-6 start-7">SKILL.md 의 문장은 전부 OpenCode v2.4.3 에서 실행해 본 것입니다. 틀린 서술은 측정으로 고쳤습니다.</p>
       </div>
       <ul class="ledger fill" data-moment="counter-rolls" data-moment-opts='{"duration": 300, "stagger": 0}'>
-        <li><p class="t-stat">354</p><p class="ledger__what">회귀 검사, 모델 호출 0</p><p class="ledger__how muted">약 50초, python·jq 없이</p></li>
+        <li><p class="t-stat">470</p><p class="ledger__what">회귀 검사, 모델 호출 0</p><p class="ledger__how muted">약 90초, python·jq 없이</p></li>
         <li><p class="t-stat">16</p><p class="ledger__what">team.sh 명령 수</p><p class="ledger__how muted">new, send, say, wait, read, ls, info, kill, …</p></li>
         <li><p class="t-stat">21</p><p class="ledger__what">초, 워커 10개를 띄우고 팬인까지</p><p class="ledger__how muted">README 10조각을 5줄씩 요약</p></li>
         <li><p class="t-stat">10K</p><p class="ledger__what">토큰, 워커 호출 1회의 고정 입력</p><p class="ledger__how muted">레버는 워커 수 × 호출 횟수</p></li>
@@ -551,7 +551,7 @@
         </article>
         <article class="card card--row span-6">
           <h3>opencode-team 의 selftest.sh 가 설치를 확인합니다</h3>
-          <p>모델 호출 없이 50초에 354개 검사가 돕니다. python 없는 PATH 에서도 돕니다. OpenCode 를 올린 뒤에도 한 번이면 됩니다.</p>
+          <p>모델 호출 없이 90초에 470개 검사가 돕니다. python 없는 PATH 에서도 돕니다. OpenCode 를 올린 뒤에도 한 번이면 됩니다.</p>
           <div class="panel panel--flush"><div class="stage"><div class="at-rise fit" style="--fit-max: min(440px, 100%); --ax: 32px; --ay: 32px; --ay-sm: 24px">
             <div class="ui ui-panel ui-term" data-ui="terminal-run">
               <div class="ui-term__head">
@@ -565,17 +565,17 @@
                 <div class="ui-term__track" data-term-track>
                   <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/.agents/skills/<span class="ui-term__up">opencode-team/</span>scripts</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>selftest.sh</span></div>
                   <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>7 of 7 groups</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · say/read/info</span><span class="ui-term__n">41 checks</span><span class="ui-term__t">0.8s</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · json parser · 500KB</span><span class="ui-term__n">47 checks</span><span class="ui-term__t">0.7s</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · swarm 오케스트레이션</span><span class="ui-term__n">177 checks</span><span class="ui-term__t">11.2s</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · 파서·인코딩·split</span><span class="ui-term__n">16 checks</span><span class="ui-term__t">0.3s</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">model.config · ls · PATH</span><span class="ui-term__n">41 checks</span><span class="ui-term__t">15.4s</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">swarm · graph (모델 호출 0)</span><span class="ui-term__n">23 checks</span><span class="ui-term__t">14.9s</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">new: agent.list 0개 차단</span><span class="ui-term__n">9 checks</span><span class="ui-term__t">3.8s</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · json parser · 500KB</span><span class="ui-term__n">47 checks</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · say/read/info</span><span class="ui-term__n">44 checks</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · swarm 오케스트레이션</span><span class="ui-term__n">206 checks</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · 파서·인코딩·split</span><span class="ui-term__n">16 checks</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">model.config · new · ls · PATH</span><span class="ui-term__n">50 checks</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">swarm · graph (모델 호출 0)</span><span class="ui-term__n">23 checks</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">dashboard · serve · snapshot</span><span class="ui-term__n">84 checks</span></div>
                   <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
-                  <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">pass</span><span class="ui-term__val">354</span><span class="ui-term__dim">(skip 1)</span></div>
+                  <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">pass</span><span class="ui-term__val">470</span><span class="ui-term__dim">(skip 1)</span></div>
                   <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">fail</span><span class="ui-term__val">0</span><span class="ui-term__dim">(0)</span></div>
-                  <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Done</b><span class="ui-term__dim">in 51s</span></div>
+                  <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Done</b><span class="ui-term__dim">in 94s</span></div>
                   <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/.agents/skills/<span class="ui-term__up">opencode-team/</span>scripts</span><span class="ui-term__sig">$</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
                 </div>
               </div>
