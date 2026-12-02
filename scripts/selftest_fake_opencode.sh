@@ -76,6 +76,7 @@ case "$op" in
     failrun=0; hit FAKE_FAIL_RUN "$sid" && failrun=1
     [ "$failrun" = 0 ] || reply="Error: provider boom (model unavailable)"
     printf '%s\n' "$(jobj "id=a$k" "type=assistant" "content=$JMARK[$(jobj "type=text" "text=$reply")]" "time=$JMARK$(jobj "created=$JMARK$((k + 1))")")" >>"$d/msgs.jsonl"
+    if hit FAKE_SAY_TO "$sid"; then printf '{"data": {"id": "%s", "delivery": "%s"}}\n' "$mid" "$delivery"; exit 0; fi
     if [ "$failrun" = 1 ]; then
       printf '%s\n' "$(jobj "id=i$k" "type=idle" "outcome=failed" "error=$JMARK$(jobj "type=ProviderError" "name=ProviderError" "data=$JMARK$(jobj "message=provider boom")")" "time=$JMARK$(jobj "created=$JMARK$((k + 3))")")" >>"$d/msgs.jsonl"
     else
@@ -107,6 +108,7 @@ case "$op" in
     if [ -n "${P[wrap]:-}" ]; then printf '{"data": {"interrupted": %s}}\n' "$act"; else printf '{"interrupted": %s}\n' "$act"; fi ;;
   experimental.session.wait)
     need_sess; d="$(sdir "${P[sessionID]}")"
+    if hit FAKE_SAY_TO "${P[sessionID]}"; then sleep 30; fi
     if [ "$(cat "$d/active")" = 1 ]; then printf '0' >"$d/active"; printf '3' >"$d/t_idle"; printf '0' >"$d/t_busy"; fi
     printf '{"data": {"ok": true}}\n' ;;
   session.remove)

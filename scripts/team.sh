@@ -443,9 +443,9 @@ case "$cmd" in
     fi
     break
     done
-    if [ $res -eq 0 ]; then printf '%s\n' "$out"
+    if [ $res -eq 0 ] && [ $rc -eq 0 ]; then printf '%s\n' "$out"
     elif [ $res -eq 3 ] && [ $rc -eq 0 ]; then err "응답 텍스트가 없습니다 (도구 호출만 하고 끝났거나 아직 실행 중). team.sh info $sid · team.sh read $sid --all"
-    elif [ $res -eq 3 ]; then :
+    elif [ $res -eq 0 ] || [ $res -eq 3 ]; then :
     else err "${out:-응답을 읽지 못했습니다 — 세션 상태를 team.sh info $sid · team.sh read $sid --all 로 확인}"; fi
     [ $rc -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s)" >&2; exit 124; }
     ;;

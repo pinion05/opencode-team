@@ -142,6 +142,13 @@ check "send 재시도: 즉시 에러는 재시도 안 함" "$(( $(calls_n "$pre"
 run "$T" send "$sid" ok --id msg_ok
 check "send: 정상 투입은 그대로 성공" "$RC $OUT" "0 msg_ok steer"
 
+run FAKE_SAY_TO=ses_sayto "$T" new sayto --model p/m1 --id ses_sayto
+run FAKE_SAY_TO=ses_sayto "$T" send ses_sayto seed
+run FAKE_SAY_TO=ses_sayto "$T" say ses_sayto "Q" --timeout 2
+check "say: 타임아웃이면 stdout 비우고 exit 124 — 실행 중 텍스트를 답으로 인쇄하지 않는다(#63)" "$RC $OUT" "124 "
+run FAKE_SAY_TO=ses_sayto "$T" say ses_sayto "Q2" --timeout 2
+check "say: 타임아웃 반복도 동일(#63)" "$RC $OUT" "124 "
+
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"
@@ -302,6 +309,11 @@ check "graph: 정의 안 된 입력 노드 → exit 1" "$RC" 1; has "graph: 사�
 printf 'a = reduce b "q"\nb = file note.txt\n' >"$work/cycle.spec"
 run "$G" plan "$work/cycle.spec" --models p/m1
 check "graph: 입력이 뒤에 정의된 순서(전방 참조) 거절" "$RC" 1
+printf 'zsrc = lines todo.txt\nzm = map zsrc "요약 {{n}}/{{N}}" --models p/no-such\nzg = reduce zm "묶기" --group 2\nzf = reduce zg "최종"\n' >"$work/zero.spec"
+run "$G" run "$work/zero.spec" --work "${gw}z" --models p/m1 --run-id t6
+check "graph #64: 입력 0개 reduce 도 exit 1" "$RC" 1
+check "graph #64: 보고 블록이 stdout 에(usage 약속 — 헤더·배너·실패 목록·요약)" "$(tf "$(printf '%s' "$OUT" | grep -c '최종 출력')")$(tf "$(printf '%s' "$OUT" | grep -c '⚠ 실패 5개')")$(tf "$(printf '%s' "$OUT" | grep -c '집계할 항목이 없다')")" "TrueTrueTrue"
+has "graph #64: 요약 줄" "실패 5 ·" "$OUT"
 
 echo "---- swarm unit: pass=$PASS fail=$FAIL"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$work"

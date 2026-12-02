@@ -306,7 +306,7 @@ for i in "${!N_ID[@]}"; do
     reduce)
       group="$(node_opt "$opts" --group 0)"; M=0
       for s in "${ins[@]}"; do M=$((M + ${COUNT[$s]})); done
-      [ "$M" -ge 1 ] || err "$id: 집계할 항목이 없다"
+      if [ "$M" -ge 1 ]; then :; elif [ "$CMD" = run ]; then fail "$id: 집계할 항목이 없다(상위 워커 전부 실패)"; COUNT[$id]=0; continue; else err "$id: 집계할 항목이 없다"; fi
       [ "$group" -gt 0 ] || group="$M"
       total=$(( (M + group - 1) / group )); COUNT[$id]=$total
       if [ "$CMD" = run ]; then
