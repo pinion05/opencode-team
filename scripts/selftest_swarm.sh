@@ -350,6 +350,7 @@ run "$G" run "$work/zero.spec" --work "${gw}z" --models p/m1 --run-id t6
 check "graph #64: 입력 0개 reduce 도 exit 1" "$RC" 1
 check "graph #64: 보고 블록이 stdout 에(usage 약속 — 헤더·배너·실패 목록·요약)" "$(tf "$(printf '%s' "$OUT" | grep -c '최종 출력')")$(tf "$(printf '%s' "$OUT" | grep -c '⚠ 실패 5개')")$(tf "$(printf '%s' "$OUT" | grep -c '집계할 항목이 없다')")" "TrueTrueTrue"
 has "graph #64: 요약 줄" "실패 5 ·" "$OUT"
+check "graph #74: stderr 에 각 실패는 한 번만(끝의 중복 목록 없음)" "$(printf '%s\n' "$ERR" | grep -c 'm #1 생성')" "1"
 
 echo "---- swarm unit: pass=$PASS fail=$FAIL"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$work"

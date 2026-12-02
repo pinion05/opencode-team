@@ -425,7 +425,6 @@ done
 if [ ${#FAILED[@]} -gt 0 ]; then DSTAT=failed; else DSTAT=done; fi
 printf '%s\t%s\t%s\t%s\n' "$DSTAT" "$CALLS" "$TOKENS" "${#FAILED[@]}" > "$WORK/done"
 if [ "${DASH_NC:-0}" = 1 ]; then bash "$(cd "$(dirname "$0")" && pwd)/dash.sh" snapshot "$WORK" >/dev/null 2>&1 || true; fi
-[ ${#FAILED[@]} -eq 0 ] || { printf '  %s\n' "${FAILED[@]}" >&2; }
 echo "---- 그래프 $RUN: 노드 ${#N_ID[@]}개 · 워커 ${CALLS}회 호출 · 토큰 ≈${TOKENS} · 실패 ${#FAILED[@]} · ${SECONDS}s · 작업 디렉터리 $WORK${DASH_URL:+ · 대시보드 $DASH_URL}"
 if [ "$KEEP" = 1 ] && [ ${#MADE[@]} -gt 0 ]; then echo "유지된 세션 ${#MADE[@]}: ${MADE[*]}"; fi
 [ ${#FAILED[@]} -eq 0 ]
