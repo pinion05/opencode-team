@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="ko" data-type="software" data-radius="sharp" data-ground="sand" data-buttons="tonal" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>opencode-team: OpenCode 에이전트를 팀으로 만드는 스킬</title>
+<meta name="description" content="OpenCode 세션끼리 메시지를 주고받고 저가 모델 워커를 병렬로 띄우는 오픈소스 스킬. 설치는 git clone 한 줄, 회귀 검사 354개 통과.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="opencode-team: OpenCode 에이전트를 팀으로 만드는 스킬">
+<meta property="og:description" content="세션 메시징과 저가 모델 팬아웃·팬인을 한 폴더로. git clone 한 줄로 설치합니다.">
+<meta property="og:image" content="https://pinion05.github.io/opencode-team/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="canonical" href="https://pinion05.github.io/opencode-team/">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>:root {
+  --p-bg: #0a0a0a; --p-surface: #161616; --p-ink: #f4f4f4; --p-muted: #a3a3a3;
+  --p-accent: #f4f4f4; --p-accent-ink: #0a0a0a; --p-action: #f4f4f4; --p-action-ink: #0a0a0a;
+  --p-inv-bg: #f4f4f4; --p-inv-surface: #e1e1e1; --p-inv-ink: #0a0a0a; --p-inv-muted: #585858;
+  --p-inv-accent: #0a0a0a; --p-inv-accent-ink: #f4f4f4; --p-inv-action: #0a0a0a; --p-inv-action-ink: #f4f4f4;
+  --font-display: "Geist", system-ui, sans-serif;
+  --font-text: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  /* 한글 h1 은 한 줄에 글자가 적다: 1023px 이하에서만 히어로 h1 이 텍스트 칸(span-5) 밖으로 나와
+     wrap 전체 폭으로 돈다(리드와 같은 폭). 영문 페이지와 딱히 다르지 않다 — 스트레스 검사는
+     47자를 채우고 3줄 안에 잡아야 한다 */
+  @media (max-width: 1023px) { .hero--collage .hero__text { width: 100%; } }
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.045em;
+}
+/* the lit ground behind UI, tuned to the client's black-and-white: a grey field, dark ink */
+:root { --ground-bg: #8e8e8e; --ground-surface: #a8a8a8; --ground-ink: #0a0a0a; --ground-muted: #3c3c3c; --ground-accent: #0a0a0a; }
+</style>
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/ui/window/fragment.css">
+<link rel="stylesheet" href="assets/ui/chat/fragment.css">
+<link rel="stylesheet" href="assets/ui/files/fragment.css">
+<link rel="stylesheet" href="assets/ui/checklist/fragment.css">
+<link rel="stylesheet" href="assets/ui/terminal-run/fragment.css">
+<link rel="stylesheet" href="assets/diagrams/diagram.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/counter-rolls/moment.js">
+<link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
+<style>
+  /* black and white: the kit's semantic tones (an avatar's hue, a tick's green) become ink and grey */
+  .ui-avatar, .ui-avatar[data-tone] { --av: 12%; background: color-mix(in oklab, var(--u-ink) var(--av), var(--u-bg)); color: var(--u-ink); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--u-ink) 18%, transparent); }
+  .ui-avatar[data-tone="2"] { --av: 20%; } .ui-avatar[data-tone="3"] { --av: 28%; } .ui-avatar[data-tone="4"] { --av: 36%; } .ui-avatar[data-tone="5"] { --av: 44%; }
+  .ui-term { --t-ok: var(--u-ink); }
+  /* 링크 색은 이 페이지 어디서도 바뀌지 않는다(호버는 밑줄이 그려진다): 색 전환을 아예 두지 않는다 */
+  html:not([data-motion="off"]) :is(.link, .m-link, p a:not([class]), .footer ul a, .footer .link) { transition: background-size var(--m-out) var(--m-ease); }
+  /* the tonal secondary reads as switched off on pure black: a step more of the ink (the kit's own mix, 18% at rest) */
+  html[data-buttons="tonal"] .btn--secondary { background: color-mix(in oklab, var(--ink) 18%, var(--bg)); }
+  html[data-buttons="tonal"] .btn--secondary:hover { background: color-mix(in oklab, var(--ink) 26%, var(--bg)); }
+  /* the hero collage: the kit window cut by the frame's right and bottom, its time column left out so the cut falls after the status chips */
+  /* 폰에서 아트의 최소 높이를 220px 에서 180px 로: 한글 h1 이 길어지는 폭에서도 히어로가 한 화면 안에
+     끝난다(아트는 flex 로 남은 만큼 커지니 실제 모습은 그대로) */
+  @media (max-width: 639px) { .hero__art { min-height: 180px; } }
+  .hero__art { --action: var(--ground-ink); }   /* the pause button's focus ring reads on the lit ground */
+  .hero__art .loop-pause:focus-visible { outline-color: var(--ground-ink); }
+  .hero__art .ly-piece--main .ui-win { --fx-bg: #161616; --fx-surface: #222222; --fx-ink: #f4f4f4; --fx-muted: #a3a3a3; --fx-accent: #f4f4f4; --fx-accent-ink: #0a0a0a; }
+  .hero__art .ui-win__side { display: none; }
+  .hero__art .ui-win__row:nth-child(n+10) { display: none; }
+  .hero__art .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+  .hero__art .ui-win__cols, .hero__art .ui-win__row { grid-template-columns: 24px 76px minmax(0, 1fr) 84px; padding-right: var(--ly-cut-room); }
+  .hero__art .ui-win__age, .hero__art .ui-win__cols span:last-child { display: none; }
+  /* the result card over the window's lower-left: the fan-in arriving in three steps */
+  .hero__art > .ly-piece--note { left: var(--s-6); bottom: var(--s-6); width: 300px; z-index: 2; padding: 14px 16px; font: 400 13px/1.35 var(--font-text); color: var(--u-text-2); }
+  .fan-line { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--u-line); }
+  .fan-line:first-of-type { border-top: 0; }
+  .fan-line i { width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--u-ink); color: var(--u-bg); font-style: normal; font-size: 12px; font-weight: 500; }
+  .fan-line b { font-weight: 500; color: var(--u-ink); }
+  .fan-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .fan-row h5 { margin: 0; font: 500 13px/1.3 var(--font-text); color: var(--u-ink); }
+  .hero__art .ui-chip { color: var(--u-ink); background: var(--u-fill-2); }
+  @media (max-width: 1023px) { .hero__art > .ly-piece--note { left: var(--s-4); bottom: var(--s-4); width: 270px; } }
+  /* the console band runs the full width (an inset slab would sit 24px off the screen grid) and holds one screen like every section */
+  #console { --g-noise-soft: none; --g-screen: 100svh; grid-template-rows: minmax(0, 1fr); align-content: stretch; padding-block: var(--padt) calc(var(--padb) + var(--bar)); }
+  #console > .wrap { height: 100%; }
+  .head-split { margin-bottom: var(--head-gap); }
+  /* the app frame: the list of workers beside the open worker's thread */
+  .app.ui { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); --fx-bg: #161616; --fx-surface: #222222; --fx-ink: #f4f4f4; --fx-muted: #a3a3a3; --fx-accent: #f4f4f4; --fx-accent-ink: #0a0a0a; }
+  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .app .ui-chat { width: 100%; height: 100%; }
+  #flow .mo-pc__text > .link { justify-self: start; }
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    #install .ui-term__cwd { display: none; }
+    .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); }
+    .app .ui-win__row:nth-child(n+6) { display: none; }
+    .hero__art .ui-win__cols, .hero__art .ui-win__row { grid-template-columns: 24px 76px minmax(0, 1fr); }
+    .hero__art .ui-win__st, .hero__art .ui-win__row:nth-child(n+12) { display: none; }
+    #graph .dg-cap { white-space: nowrap; width: max-content; max-width: none; }
+    #graph .dg-node--core > .dg-cap { width: max-content; }
+    #graph .dg-node--tile { width: 76px; height: auto; min-height: 36px; flex-direction: column; padding: 6px 8px; gap: 4px; border-radius: 8px; }
+    #graph .dg-node--tile > .dg-cap { position: static; translate: none; }
+  }
+  @media (max-width: 1023px) {
+    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .app > .app__pane--list { max-height: 252px; }
+    .app .ui-win__side { display: none; }
+    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+  }
+  @media (max-width: 639px) {
+    .app.ui { grid-template-rows: minmax(0, 1fr); }
+    .app > .app__pane--list { display: none; }
+    .app > .app__pane + .app__pane { border-top: 0; }
+  }
+  /* the graph split: the frame takes the screen the text leaves */
+  #graph > .wrap.grid { grid-template-rows: minmax(0, 1fr); }
+  #graph .frame { height: 100%; min-height: 0; }
+  #graph .dg { width: 100%; height: 100%; }
+  /* pinned-chapters: the client's chapter strips are 4:1, shown whole, each above the real output of the step's command */
+  #flow .mo-pc__visual > img { width: 100%; height: auto; aspect-ratio: 4 / 1; max-height: none; object-fit: contain; background: var(--p-bg); display: block; }
+  #flow.is-live .mo-pc__visuals { aspect-ratio: auto; height: 440px; }
+  #flow.is-live .mo-pc__visual { display: grid; gap: var(--s-6); align-content: center; }
+  #flow.is-live .mo-pc__visuals { background: var(--ground-bg); }
+  #flow .flow-term { width: 100%; --fx-bg: #f4f4f4; --fx-surface: #ffffff; --fx-ink: #0a0a0a; --fx-muted: #6b6b6b; --fx-accent: #0a0a0a; --fx-accent-ink: #f4f4f4; }
+  #flow .flow-term .ui-term__ln { height: auto; min-height: 20px; padding-block: 0; white-space: normal; }
+  #flow .flow-term .ui-term__ln > * { white-space: normal; overflow: visible; }
+  @media (max-width: 1279px) { #flow.is-live .mo-pc__visuals { height: 400px; } }
+  @media (max-width: 1279px) { #flow .flow-term { width: min(100%, 380px); margin-inline: auto; } }
+  @media (max-width: 1023px) { #flow .mo-pc__visual { display: grid; gap: var(--s-4); } }
+  /* proof: a ledger, one measured figure a row; the roll's window is a fifth taller than its digit so the spare digits stay out of it */
+  .ledger { list-style: none; margin: 0; padding: 0; }
+  .ledger > li { display: grid; grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--gutter); align-items: baseline; border-top: 1px solid var(--line); padding: var(--s-5) 0; }
+  .ledger > li:last-child { border-bottom: 1px solid var(--line); }
+  .ledger .t-stat, .ledger .ledger__what { margin: 0; font-size: var(--t-lead); line-height: 1.3; }
+  .ledger .t-stat { font-size: clamp(30px, 2.5vw, 36px); line-height: 1.35; font-weight: 500; }
+  .ledger .mo-cr__col, .ledger .mo-cr__strip span { height: 1.35em; line-height: 1.35; }
+  .ledger__note { margin-top: var(--s-7); max-width: 60ch; }
+  @media (max-width: 639px) { .ledger > li { grid-template-columns: 110px minmax(0, 1fr); } .ledger .ledger__how { grid-column: 2; } }
+  /* diagram nodes take the page's button family: the core the primary's look, a spoke the secondary's */
+  .dg .dg-node--core-pill, .dg .dg-node--core { background: var(--p-ink); color: var(--p-bg); border-color: transparent; box-shadow: none; border-radius: 4px; }
+  #install .dg :is(.dg-node, .dg-cap, .dg-meta) { transition: none; }
+  #graph .dg :is(.dg-node, .dg-cap, .dg-meta) { transition: none; }
+  #install .dg .dg-node--pill { background: color-mix(in oklab, var(--p-ink) 18%, var(--p-bg)); color: var(--p-ink); border-color: transparent; box-shadow: none; border-radius: 4px; }
+  /* 코어 알약은 밝게: 어두운 알약에 어두운 라벨이 되는 것을 막는다(라벨 색은 diagram.css 의 is-ink 규칙이 --dg-node 로 정한다) */
+  #install .dg .dg-node--core-pill { background: var(--p-ink); --dg-node: #0a0a0a; }
+  /* the install 2x2: one panel height for the row; the phone stacks the tiles into two screens */
+  #install .panel { --p-h: 336px; }
+  #install .panel--flush > .dg { position: absolute; inset: 0; }
+  /* 설치 카드의 목업은 밝은 조각 표면 위의 UI 다(회색 ground 위의 검은 타일이 아니라): 잉크는 어둡게 */
+  #install .panel > .stage { --fx-bg: #f4f4f4; --fx-surface: #ffffff; --fx-ink: #0a0a0a; --fx-muted: #6b6b6b; --fx-accent: #0a0a0a; --fx-accent-ink: #f4f4f4; }
+  #install .ui-files__status { height: auto; padding: 0; background: none; border: 0; box-shadow: none; color: #0a0a0a; font-weight: 500; }
+  @media (max-width: 639px) { #install .panel { --p-h: 150px; } #install .ui-term__cwd { display: none; } }
+  /* faq: the client's banner under the heading */
+  #faq .banner { margin: 0; }
+  #faq .banner .panel { --p-h: 300px; }
+  /* phones: every section keeps its screens with less in it (SR-2) */
+  @media (max-width: 639px) {
+    #flow { --hm: 2; }
+    main > section#flow[data-moment="pinned-chapters"]:not(.is-live) { min-height: calc(2 * 100svh); min-height: calc(2 * 100lvh); }
+    #flow .mo-pc__text { gap: var(--s-5); }
+    #flow .mo-pc__steps { gap: 14px; }
+    #flow .flow-term .ui-term__cwd { display: none; }
+    #flow .flow-term .ui-term__track { font-size: 12px; line-height: 18px; }
+    #flow .flow-term .ui-term__ln { height: auto; min-height: 18px; padding: 1px 10px; white-space: normal; }
+    #flow .flow-term .ui-term__ln > * { white-space: normal; overflow: visible; }
+    .ledger .t-stat { font-size: 32px; }
+    .ledger > li { grid-template-columns: 96px minmax(0, 1fr); padding: var(--s-4) 0; }
+    .ledger .ledger__how { display: none; }
+    .ledger__note { margin-top: var(--s-5); }
+    #graph .frame { height: 310px; }
+    #graph .dg-cap { white-space: nowrap; width: max-content; max-width: none; }
+    #graph .dg-node--tile { width: 76px; border-radius: 8px; }
+    #graph .dg-node--core > .dg-cap { width: max-content; }
+    #graph .dg-node--tile { height: auto; min-height: 36px; flex-direction: column; padding: 6px 8px; gap: 4px; }
+    #graph .dg-node--tile > .dg-cap { position: static; translate: none; }
+    #install .card--row { --c-pad: 0px; padding: 0; margin: 0; background: none; border-color: transparent; box-shadow: none; overflow: visible; }
+    #install .card--row > .panel { margin-top: var(--s-4); border-radius: var(--r-lg); }
+    .closing__links .nav__logo img { width: 132px; height: auto; }
+    .hero__art .ui-win__row:nth-child(n+5) { display: none; }
+    .hero__art .ui-win__cols, .hero__art .ui-win__row { grid-template-columns: 24px 92px minmax(0, 1fr); }
+    .hero__art .ui-win__st { display: none; }
+    #install .card--row .panel--flush:not(:has(> .stage--fade-b)) { --p-h: 120px; }
+    #install .card--row .panel--flush:has(> .stage--fade-b) { --p-h: 240px; }
+    #flow:not(.is-live) .mo-pc__step { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); padding-top: var(--s-4); }
+    #faq .banner .panel { --p-h: 44px; }
+    #faq .faq__item { padding-block: 6px; }
+    .closing__links .grid { grid-template-columns: 1fr 1fr; column-gap: var(--gutter); }
+    .closing__links .grid > .span-4 { grid-column: 1 / -1; }
+    .closing__links .footer__lede { display: none; }
+    .closing__links .footer__col { display: none; }
+    .closing__links .grid > .footer__col:nth-child(2), .closing__links .grid > .footer__col:nth-child(5) { display: block; grid-column: auto; }
+    .footer__legal { flex-direction: column; align-items: flex-start; gap: var(--s-2); }
+  }
+  /* tablets: shorter panels, a smaller banner, and the flow's rows carry a three-line terminal */
+  @media (min-width: 640px) and (max-width: 1279px) {
+    #install .panel { --p-h: min(336px, 24svh); }
+    #faq .banner .panel { --p-h: 200px; }
+    #faq .faq__item { padding-block: 10px; }
+  }
+  @media (min-width: 640px) and (max-width: 1279px) and (min-height: 900px) {
+    #install .panel { --p-h: min(430px, 38svh); }
+    #install > .wrap > .grid:last-child .panel { --p-h: 428px; }
+    #install > .wrap > .grid:last-child { align-self: center; }
+    #faq .banner .panel { --p-h: min(320px, 28svh); }
+    #faq .faq__item { padding-block: var(--s-5); }
+  }
+  @media (min-width: 640px) and (max-width: 819px) { #faq .banner .panel { --p-h: 96px; } }
+  @media (min-width: 640px) and (max-width: 1023px) {
+    #install .ui-term__cwd { display: none; }
+    .app .ui-win__row:nth-child(n+4) { display: none; }
+    #flow .mo-pc__visual > img { aspect-ratio: auto; height: 64px; object-fit: cover; }
+    #flow:not(.is-live) .mo-pc__step { padding-top: var(--s-3); }
+    #flow .flow-term .ui-term__head, #flow .flow-term .ui-term__cwd { display: none; }
+    #flow .flow-term .ui-term__track { font-size: 12px; line-height: 18px; }
+    #flow .flow-term .ui-term__track > .ui-term__ln:nth-child(n+4) { display: none; }
+    #flow .mo-pc__visual { gap: 12px; }
+  }
+  @media (max-width: 359px) {
+    #proof { --hm: 2; }
+    .nav__logo img { width: 100px; height: auto; }
+    .nav__actions .btn { padding-inline: 12px; }
+  }
+  /* the nav marks the section on screen */
+  .nav__link.is-current { color: var(--ink); }
+  .nav__link.is-current::before { transform: scaleX(1); transform-origin: left; }
+  button.nav__link { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+  .nav__toggle:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); }
+</style>
+</head>
+<body>
+<!-- type: software
+     deal: hero collage, nav nav-mega, close close-type, footer footer-columns, rhythm space, buttons tonal, mark wordmark (the client's pixel logo),
+           grounds hero bg-mist, console bg-band, effect grain-gradient (the hero's lit ground), moments counter-rolls (proof), pinned-chapters (flow)
+     The page is a stack of screens: hero, console, graph, flow (two), proof, install (two), faq, footer.closing. -->
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">본문으로 건너뛰기</a>
+    <a class="nav__logo" href="#top"><img loading="lazy" src="assets/brand/logo.png" alt="opencode-team" width="290" height="40"></a>
+    <nav class="nav__links" aria-label="주요 메뉴">
+      <div class="nav__item">
+        <button class="nav__link" type="button" data-for="console graph flow" aria-haspopup="true" aria-expanded="false">제품 <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-3">
+              <p class="t-label">메시지</p>
+              <a href="#console">세션과 보고<span>워커 목록과 열린 보고</span></a>
+              <a href="#graph">팬아웃과 팬인<span>스펙 한 줄이 노드 하나</span></a>
+              <a href="#flow">세 단계 팬인<span>나누고, 띄우고, 합치기</span></a>
+            </div>
+            <div class="menu-col span-3">
+              <p class="t-label">설치</p>
+              <a href="#install">설치, 제거<span>git clone 한 줄, rm -rf 한 줄</span></a>
+              <a href="#install">업데이트<span>git pull 한 줄, selftest 한 번</span></a>
+            </div>
+            <a class="menu-card span-3 start-10" href="#flow">
+              <div class="panel"><img loading="lazy" class="frame__img" src="assets/brand/ch05-sm.jpg" alt="하나의 노드에서 여러 갈래로 뻗는 픽셀 큐브들" width="660" height="164" style="--ly-pos: 50% 50%"></div>
+              <span class="t-card">세 단계 팬인</span>
+              <span class="t-small muted">나누고, 띄우고, 합칩니다</span>
+            </a>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#proof">측정</a></div>
+      <div class="nav__item"><a class="nav__link" href="#install">설치</a></div>
+      <div class="nav__item"><a class="nav__link" href="#faq">질문</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="https://github.com/pinion05/opencode-team">스킬 설치하기</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="메뉴">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="hero__text span-5">
+        <h1 id="hero-h">OpenCode 에이전트 팀 스킬</h1>
+        <p class="hero__lead">세션이 서로 메시지를 주고받고, 저가 모델 워커 10개가 21초 만에 요약을 메인으로 돌려줍니다. 설치되는 프로그램, 백그라운드 데몬, hook, 매턴 시스템 프롬프트 주입은 없습니다.</p>
+        <div class="btn-row"><a class="btn btn--primary" href="https://github.com/pinion05/opencode-team">스킬 설치하기</a><a class="btn btn--secondary" href="#console">명령어 보기</a></div>
+        <p class="hero__proof">회귀 검사 354개 통과 · OpenCode v2.4.3 에서 실측 · MIT 라이선스</p>
+      </div>
+      <div class="hero__art span-6 start-7" role="img" aria-label="워커 10개의 세션 목록이 모두 완료 상태이고, 그 위의 카드에 요약 10개가 메인으로 도착한 것이 적힙니다" data-fx="grain-gradient" data-fx-seed="7" data-fx-params='{"contrast": 0.9, "tint": 0.8, "grain": 0.85, "scatter": 0.75, "calm": 0.25, "speed": 0, "grainMotion": 0}'>
+        <div class="ly-piece ly-piece--main" aria-hidden="true">
+          <div class="ui ui-panel ui-win" data-ui="window" data-open="실행 중" data-work="요약 중" data-done="완료">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb">opencode-team <i>/</i> <b>워커</b></span>
+            </div>
+            <div class="ui-win__body">
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>워커</span><span>할 일</span><span>상태</span><span>실행</span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row is-sel" data-row><span class="ui-avatar" data-tone="1">3</span><span class="ui-win__who">워커 3</span><span class="ui-win__sub">조각 3/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">1.9s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">1</span><span class="ui-win__who">워커 1</span><span class="ui-win__sub">조각 1/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">2.3s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">2</span><span class="ui-win__who">워커 2</span><span class="ui-win__sub">조각 2/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">7.2s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">4</span><span class="ui-win__who">워커 4</span><span class="ui-win__sub">조각 4/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">20.0s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">5</span><span class="ui-win__who">워커 5</span><span class="ui-win__sub">조각 5/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">1.9s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">6</span><span class="ui-win__who">워커 6</span><span class="ui-win__sub">조각 6/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">12.5s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">7</span><span class="ui-win__who">워커 7</span><span class="ui-win__sub">조각 7/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">2.7s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">8</span><span class="ui-win__who">워커 8</span><span class="ui-win__sub">조각 8/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">5.3s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">9</span><span class="ui-win__who">워커 9</span><span class="ui-win__sub">조각 9/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">1.8s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">10</span><span class="ui-win__who">워커 10</span><span class="ui-win__sub">조각 10/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">4.8s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">1</span><span class="ui-win__who">워커 1</span><span class="ui-win__sub">cap 3 · 조각 3 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">3.0s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">1</span><span class="ui-win__who">워커 1</span><span class="ui-win__sub">cap 15 · 조각 3 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">11.4s</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ly-piece ly-piece--note ui ui-panel" aria-hidden="true" data-ly-steps="700">
+          <div class="fan-row"><h5>메인으로 팬인</h5><span class="ui-chip ui-chip--plain" data-step data-step-at="4">7/10</span></div>
+          <div class="fan-line" data-step><i>✓</i><span>조각 3 요약 도착, <b>불릿 5개</b></span></div>
+          <div class="fan-line" data-step><i>✓</i><span>조각 7·9 요약 도착, <b>9건 한 번에</b></span></div>
+          <div class="fan-line" data-step><i>✓</i><span>10개 완료, <b>21초</b></span></div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="section bg-band bg-bleed" id="console" aria-labelledby="console-h">
+    <div class="wrap">
+      <div class="grid head-split">
+        <h2 id="console-h" class="span-5">워커 세션과 보고를 한 창에</h2>
+        <p class="span-6 start-7">왼쪽은 team.sh ls 가 보여주는 워커 목록입니다. 오른쪽은 team.sh read 로 읽은 워커 3번의 보고입니다. 워커가 끝나면 저절로 도착합니다. <a class="link" href="https://github.com/pinion05/opencode-team#readme">명령 문서 보기</a></p>
+      </div>
+      <div class="ui app fill" role="img" aria-label="워커 세션 목록 왼쪽, 선택된 워커 3번의 요약 보고가 오른쪽에 열려 있는 창" data-ui-pause-host>
+        <div class="app__pane app__pane--list">
+          <div class="ui ui-panel ui-win" data-ui="window" data-open="실행 중" data-work="요약 중" data-done="완료">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb">opencode-team <i>/</i> <b>워커</b></span>
+              <span class="ui-spacer"></span>
+              <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">검색</span><span class="ui-kbd">/</span></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side" aria-hidden="true">
+                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5"/></svg>전체<em>14</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>완료<em>14</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>실행 중</span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M8 3v6M8 12v1"/></svg>실패</span>
+                <span class="ui-win__label">태그</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>fan10</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>cap</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>워커</span><span>할 일</span><span>상태</span><span>실행</span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row is-sel" data-row><span class="ui-avatar" data-tone="1">3</span><span class="ui-win__who">워커 3</span><span class="ui-win__sub">조각 3/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">1.9s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">1</span><span class="ui-win__who">워커 1</span><span class="ui-win__sub">조각 1/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">2.3s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">2</span><span class="ui-win__who">워커 2</span><span class="ui-win__sub">조각 2/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">7.2s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">4</span><span class="ui-win__who">워커 4</span><span class="ui-win__sub">조각 4/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">20.0s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">5</span><span class="ui-win__who">워커 5</span><span class="ui-win__sub">조각 5/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">1.9s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">6</span><span class="ui-win__who">워커 6</span><span class="ui-win__sub">조각 6/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">12.5s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">7</span><span class="ui-win__who">워커 7</span><span class="ui-win__sub">조각 7/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">2.7s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">8</span><span class="ui-win__who">워커 8</span><span class="ui-win__sub">조각 8/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">5.3s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">9</span><span class="ui-win__who">워커 9</span><span class="ui-win__sub">조각 9/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">1.8s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">10</span><span class="ui-win__who">워커 10</span><span class="ui-win__sub">조각 10/10 · 5줄 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">4.8s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">1</span><span class="ui-win__who">워커 1</span><span class="ui-win__sub">cap 3 · 조각 3 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">3.0s</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">1</span><span class="ui-win__who">워커 1</span><span class="ui-win__sub">cap 15 · 조각 3 요약</span><span class="ui-win__st is-done" data-st>완료</span><span class="ui-win__age">11.4s</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="app__pane app__pane--open" data-ui-loop>
+          <div class="ui ui-panel ui-chat" data-ui="chat">
+            <div class="ui-head">
+              <span class="ui-agent" aria-hidden="true"></span>
+              <div class="ui-title">워커 3 · 세션 보고</div>
+              <span class="ui-chat__online">팬인 완료</span>
+              <span class="ui-spacer"></span>
+            </div>
+            <div class="ui-chat__body">
+              <div class="ui-chat__day">메인에서 투입 · 21초 만에 10개 팬인</div>
+              <div class="ui-msg ui-msg--me" data-chat-q>
+                <span class="ui-msg__text">README 조각 3/10 을 5줄 이내 불릿으로 요약해 줘. 원문 구절 1개를 인용부호로 덧붙여.</span>
+              </div>
+              <div class="ui-msg ui-msg--bot" data-chat-a>
+                <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
+                <span class="ui-msg__col">
+                  <span class="ui-chat__answer">OpenCode 에는 세션 메시징 도구가 없어 실행 중인 워커에 말을 걸 수 없었고, 결과는 사람이 복사해 넘겼습니다. opencode-team 은 send 한 줄로 방향을 고치고, whoami → siblings → send 로 형제와 통신하며, swarm.sh spawn 이 프리셋 2종을 섞어 띄웁니다. <b>“OpenCode 에는 세션 메시징 도구가 없다.”</b></span>
+                  <span class="ui-chat__srcs"><span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>README 조각 3/10</span></span>
+                </span>
+              </div>
+            </div>
+            <div class="ui-chat__input"><span class="ui-chat__ph">메시지 쓰기</span><span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="graph" aria-labelledby="graph-h">
+    <div class="wrap grid grid--top">
+      <div class="span-5 stack-5">
+        <h2 id="graph-h">팬아웃과 팬인을 스펙으로 묶습니다</h2>
+        <p class="t-lead">스펙에 한 줄씩 쓰면 graph.sh 가 메인 대신 워커를 띄우고 요약을 합칩니다. 워커에는 부모가 없어서 메인을 깨우지 않습니다. 메인이 보는 것은 최종 출력 한 번뿐입니다.</p>
+        <ul class="facts">
+          <li>워커 13회 호출, ≈138K 토큰</li>
+          <li>메인 컨텍스트에는 ≈1.5K 토큰만</li>
+          <li>70초, 실패 0</li>
+        </ul>
+        <a class="link" href="https://github.com/pinion05/opencode-team/blob/main/SKILL.md">스펙 문법 보기</a>
+      </div>
+      <div class="frame frame--split span-6 start-7" data-dg-still><div class="dg" data-diagram='{"layout":"lanes","alt":"메인이 문서를 10조각으로 나누면 graph.sh 가 요약 워커들을 띄우고, reduce 가 요약을 합쳐 메인으로 돌려줍니다.","input":{"label":"메인","icon":"ui:file-text","sub":"10조각"},"core":{"label":"graph.sh","icon":"ui:terminal"},"lanes":[{"label":"워커 1","icon":"ui:bot","done":true,"sub":"요약 3줄"},{"label":"워커 2","icon":"ui:bot","done":true,"sub":"요약 3줄"},{"label":"워커 3","icon":"ui:bot","done":true,"sub":"요약 3줄"},{"label":"워커 4","icon":"ui:bot","done":true,"sub":"요약 3줄"},{"label":"reduce","icon":"ui:merge","done":true,"sub":"메인에 팬인"}],"motion":{"cycle":3.2}}'></div></div>
+    </div>
+  </section>
+
+  <section class="section" id="flow" data-moment="pinned-chapters" aria-labelledby="flow-h">
+    <div class="wrap mo-pc__grid">
+      <div class="mo-pc__text">
+        <h2 id="flow-h">세 단계로 끝나는 팬인</h2>
+        <ol class="mo-pc__steps">
+          <li class="mo-pc__step">
+            <h3>나누기: 문서를 10조각으로</h3>
+            <p><span class="mo-pc__p-in">swarm.sh split 이 빈 줄 경계에서 자릅니다. 비어 있지 않은 줄은 하나도 잃지 않습니다.</span></p>
+            <figure class="mo-pc__visual">
+              <img loading="lazy" src="assets/brand/ch02.jpg" alt="픽셀 블록들이 모여 하나의 틀을 이루는 모습" width="750" height="186">
+              <div class="ui ui-panel ui-term flow-term">
+                <div class="ui-term__head"><span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ui-term__title">swarm.sh</span><span class="ui-meta">bash</span></div>
+                <div class="ui-term__screen"><div class="ui-term__track">
+                  <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">scripts</span><span class="ui-term__sig">$</span><span class="ui-term__typed">swarm.sh split 문서.md 10 chunks/</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">chunks/chunk_01.txt</span><span class="ui-term__n">줄 1-23</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">chunks/chunk_02.txt</span><span class="ui-term__n">줄 25-38</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">chunks/chunk_03.txt</span><span class="ui-term__n">줄 40-58</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">…</span><span class="ui-term__n">10조각</span></div>
+                </div></div>
+              </div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>띄우기: 조각마다 워커 하나</h3>
+            <p><span class="mo-pc__p-in">spawn 이 조각을 본문에 넣어 바로 투입합니다. 하나가 실패해도 나머지 워커는 계속 갑니다.</span></p>
+            <figure class="mo-pc__visual">
+              <img loading="lazy" src="assets/brand/ch05.jpg" alt="하나의 노드에서 여러 갈래로 뻗는 픽셀 큐브들" width="750" height="186">
+              <div class="ui ui-panel ui-term flow-term">
+                <div class="ui-term__head"><span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ui-term__title">swarm.sh</span><span class="ui-meta">bash</span></div>
+                <div class="ui-term__screen"><div class="ui-term__track">
+                  <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">scripts</span><span class="ui-term__sig">$</span><span class="ui-term__typed">swarm.sh spawn --chunk-dir chunks --task "5줄 요약"</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">발사 10/10 (생략 0 · tag=fan10)</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">결과는 각 워커가 끝날 때마다 자동 도착</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">상태: swarm.sh status fan10</span></div>
+                </div></div>
+              </div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>합치기: 보고가 메인으로</h3>
+            <p><span class="mo-pc__p-in">워커가 끝날 때마다 메인에 자동 보고합니다. 폴링은 없습니다. read 로 그대로 읽습니다.</span></p>
+            <figure class="mo-pc__visual">
+              <img loading="lazy" src="assets/brand/ch04.jpg" alt="모든 블록이 하나의 큰 블록 안으로 모이는 모습" width="750" height="186">
+              <div class="ui ui-panel ui-term flow-term">
+                <div class="ui-term__head"><span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ui-term__title">team.sh</span><span class="ui-meta">bash</span></div>
+                <div class="ui-term__screen"><div class="ui-term__track">
+                  <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">scripts</span><span class="ui-term__sig">$</span><span class="ui-term__typed">team.sh read ses_fan10_3</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">• OpenCode 에는 세션 메시징 도구가 없다</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">• send 한 줄로 실행 중인 워커의 방향을 고친다</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">• whoami → siblings → send 로 형제와 통신한다</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">• swarm.sh spawn 이 프리셋 2종을 섞어 띄운다</span></div>
+                  <div class="ui-term__ln ui-term__log"><span class="ui-term__path">“OpenCode 에는 세션 메시징 도구가 없다.”</span></div>
+                </div></div>
+              </div>
+            </figure>
+          </li>
+        </ol>
+        <a class="link" href="https://github.com/pinion05/opencode-team/blob/main/references/swarm-notes.md">스웜 노트 보기</a>
+      </div>
+      <div class="mo-pc__visuals frame"></div>
+    </div>
+  </section>
+
+  <section class="section" id="proof" aria-labelledby="proof-h">
+    <div class="wrap">
+      <div class="grid head-split">
+        <h2 id="proof-h" class="span-5">측정한 것만 적습니다</h2>
+        <p class="span-6 start-7">SKILL.md 의 문장은 전부 OpenCode v2.4.3 에서 실행해 본 것입니다. 틀린 서술은 측정으로 고쳤습니다.</p>
+      </div>
+      <ul class="ledger fill" data-moment="counter-rolls" data-moment-opts='{"duration": 300, "stagger": 0}'>
+        <li><p class="t-stat">354</p><p class="ledger__what">회귀 검사, 모델 호출 0</p><p class="ledger__how muted">약 50초, python·jq 없이</p></li>
+        <li><p class="t-stat">16</p><p class="ledger__what">team.sh 명령 수</p><p class="ledger__how muted">new, send, say, wait, read, ls, info, kill, …</p></li>
+        <li><p class="t-stat">21</p><p class="ledger__what">초, 워커 10개를 띄우고 팬인까지</p><p class="ledger__how muted">README 10조각을 5줄씩 요약</p></li>
+        <li><p class="t-stat">10K</p><p class="ledger__what">토큰, 워커 호출 1회의 고정 입력</p><p class="ledger__how muted">레버는 워커 수 × 호출 횟수</p></li>
+      </ul>
+      <p class="t-lead ledger__note">한계도 적습니다. 저가 모델은 가끔 글자를 깨뜨립니다. 워커 2개 이상이 일치하거나 직접 재검증한 값만 채택합니다. <a class="link" href="https://github.com/pinion05/opencode-team/blob/main/references/experiments.md">실험 기록 보기</a></p>
+    </div>
+  </section>
+
+  <section class="section g2" id="install" aria-labelledby="install-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="install-h">설치, 제거, 업데이트가 각각 한 줄 <span class="muted">띄워 두는 것은 없습니다.</span></h2>
+          <p>git clone 으로 설치하고 rm -rf 로 끝냅니다. <a class="link" href="https://github.com/pinion05/opencode-team#readme">설치 문서 보기</a></p>
+        </div>
+        <div class="grid">
+          <article class="card card--row span-6">
+            <h3>opencode-team 은 폴더 하나로 설치됩니다</h3>
+            <p>git clone 이 전부입니다. npm·pip·jq·curl 없이 ~/.agents/skills/opencode-team 하나에 들어갑니다. 플러그인도 MCP 서버도 없습니다.</p>
+            <div class="panel panel--flush"><div class="stage stage--fade-br"><div class="at-corner wide" style="--w: 680px" data-ui-loop>
+              <div class="ui ui-files" data-ui="files" data-reading="{n} / {total} 파일 읽는 중">
+                <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>6개 파일 로드됨</span></div>
+                <ul class="ui-files__grid">
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img loading="lazy" src="assets/ui/icons/md.svg" alt="" width="32" height="32"></span><span class="ui-file__name">SKILL.md</span><span class="ui-file__kind">Markdown</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img loading="lazy" src="assets/ui/icons/md.svg" alt="" width="32" height="32"></span><span class="ui-file__name">README.md</span><span class="ui-file__kind">Markdown</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><svg class="ui-file__glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.25 2.75h8L18.75 7.25v14H6.25z"/><path d="M14 2.75v4.75h4.75M9 12.5h6.5M9 15.5h6.5"/></svg></span><span class="ui-file__name">team.sh</span><span class="ui-file__kind">Bash</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><svg class="ui-file__glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.25 2.75h8L18.75 7.25v14H6.25z"/><path d="M14 2.75v4.75h4.75M9 12.5h6.5M9 15.5h6.5"/></svg></span><span class="ui-file__name">swarm.sh</span><span class="ui-file__kind">Bash</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><svg class="ui-file__glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.25 2.75h8L18.75 7.25v14H6.25z"/><path d="M14 2.75v4.75h4.75M9 12.5h6.5M9 15.5h6.5"/></svg></span><span class="ui-file__name">graph.sh</span><span class="ui-file__kind">Bash</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><svg class="ui-file__glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.25 2.75h8L18.75 7.25v14H6.25z"/><path d="M14 2.75v4.75h4.75M9 12.5h6.5M9 15.5h6.5"/></svg></span><span class="ui-file__name">selftest.sh</span><span class="ui-file__kind">Bash</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                </ul>
+              </div>
+            </div></div></div>
+          </article>
+          <article class="card card--row span-6 m-nolift">
+            <h3>opencode-team 에는 데몬도 hook 도 없습니다</h3>
+            <p>상시 떠 있는 프로세스가 없고 OpenCode plugin hook 도 하나도 등록하지 않습니다. 쓰는 건 opencode CLI, coreutils, awk 세 가지입니다.</p>
+            <div class="panel panel--flush" data-dg-still><div class="dg" data-diagram='{"layout":"hub","alt":"opencode-team 은 opencode CLI, coreutils, awk 세 가지만 씁니다.","center":{"label":"opencode-team"},"spokes":[{"label":"opencode CLI","icon":"ui:terminal"},{"label":"coreutils","icon":"ui:package"},{"label":"awk","icon":"ui:code"}],"ground":"none","motion":{"pulse":"none"}}'></div></div>
+          </article>
+        </div>
+      </div>
+      <div class="grid">
+        <article class="card card--row span-6 m-nolift">
+          <h3>opencode-team 은 매턴 시스템 프롬프트를 더럽히지 않습니다</h3>
+          <p>도구 카탈로그에 도구를 하나도 추가하지 않습니다. 본문은 호출될 때만 로드되고, 평소 비용은 스킬 목록의 설명 560자입니다.</p>
+          <div class="panel panel--flush"><div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max: 340px; --ax: 32px; --ay: 40px; --ay-sm: 24px" data-ui-still>
+            <div class="ui ui-panel ui-checks" data-ui="checklist">
+              <div class="ui-checks__head"><div class="ui-title">평소 비용</div><span class="ui-spacer"></span><div class="ui-meta" data-checks-count>5 / 5</div></div>
+              <div class="ui-checks__bar"><i data-checks-bar style="--k:1"></i></div>
+              <ul class="ui-checks__list">
+                <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">도구 스키마 매턴 주입 0</span></li>
+                <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">도구 카탈로그 추가 0</span></li>
+                <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">백그라운드 데몬 0</span></li>
+                <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">hook 0</span></li>
+                <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">스킬 목록 설명 560자</span></li>
+              </ul>
+            </div>
+          </div></div></div>
+        </article>
+        <article class="card card--row span-6">
+          <h3>opencode-team 의 selftest.sh 가 설치를 확인합니다</h3>
+          <p>모델 호출 없이 50초에 354개 검사가 돕니다. python 없는 PATH 에서도 돕니다. OpenCode 를 올린 뒤에도 한 번이면 됩니다.</p>
+          <div class="panel panel--flush"><div class="stage"><div class="at-rise fit" style="--fit-max: min(440px, 100%); --ax: 32px; --ay: 32px; --ay-sm: 24px">
+            <div class="ui ui-panel ui-term" data-ui="terminal-run">
+              <div class="ui-term__head">
+                <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="ui-term__title">opencode-team</span>
+                <span class="ui-meta">bash</span>
+                <span class="ui-spacer"></span>
+                <span class="ui-chip ui-chip--plain ui-term__branch"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.6-6 1.8-6 4"/></svg>main</span>
+              </div>
+              <div class="ui-term__screen" data-term-screen>
+                <div class="ui-term__track" data-term-track>
+                  <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/.agents/skills/<span class="ui-term__up">opencode-team/</span>scripts</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>selftest.sh</span></div>
+                  <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>7 of 7 groups</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · say/read/info</span><span class="ui-term__n">41 checks</span><span class="ui-term__t">0.8s</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · json parser · 500KB</span><span class="ui-term__n">47 checks</span><span class="ui-term__t">0.7s</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · swarm 오케스트레이션</span><span class="ui-term__n">177 checks</span><span class="ui-term__t">11.2s</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">unit · 파서·인코딩·split</span><span class="ui-term__n">16 checks</span><span class="ui-term__t">0.3s</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">model.config · ls · PATH</span><span class="ui-term__n">41 checks</span><span class="ui-term__t">15.4s</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">swarm · graph (모델 호출 0)</span><span class="ui-term__n">23 checks</span><span class="ui-term__t">14.9s</span></div>
+                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">new: agent.list 0개 차단</span><span class="ui-term__n">9 checks</span><span class="ui-term__t">3.8s</span></div>
+                  <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
+                  <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">pass</span><span class="ui-term__val">354</span><span class="ui-term__dim">(skip 1)</span></div>
+                  <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">fail</span><span class="ui-term__val">0</span><span class="ui-term__dim">(0)</span></div>
+                  <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Done</b><span class="ui-term__dim">in 51s</span></div>
+                  <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/.agents/skills/<span class="ui-term__up">opencode-team/</span>scripts</span><span class="ui-term__sig">$</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
+                </div>
+              </div>
+            </div>
+          </div></div></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq" aria-labelledby="faq-h">
+    <div class="wrap grid grid--top">
+      <div class="faq span-5">
+        <h2 id="faq-h">자주 묻는 질문</h2>
+        <div class="faq__item"><h3>어떤 버전에서 동작하나요?</h3><p>v2.4.3 에서 전부 실행해 확인했습니다. API 가 바뀌면 selftest 가 먼저 찾아냅니다.</p></div>
+        <div class="faq__item"><h3>싼 모델 결과를 믿어도 되나요?</h3><p>아니요. 글자가 깨지는 출력이 가끔 있습니다. 워커 2개 이상이 일치한 값만 쓰세요.</p></div>
+        <div class="faq__item"><h3>스웜을 쓰지 말아야 할 때는?</h3><p>단일 질문이나 순차로 의존하는 작업입니다. 독립된 청크 5~20개일 때만 이득입니다.</p></div>
+        <div class="faq__item"><h3>설치와 제거는 어떻게 하나요?</h3><p>git clone 한 줄로 설치하고 rm -rf ~/.agents/skills/opencode-team 한 줄로 끝납니다.</p></div>
+        <div class="faq__item"><h3>비용은 얼마나 드나요?</h3><p>워커의 모델 호출 1회에 약 10K 토큰입니다. 레버는 워커 수와 호출 횟수입니다.</p></div>
+      </div>
+      <div class="span-6 start-7 stack-5">
+        <a class="link" href="https://github.com/pinion05/opencode-team/issues">이슈에 남기기</a>
+        <figure class="banner"><div class="panel"><img class="frame__img" src="assets/brand/banner.jpg" alt="검은 바탕 위 큐브 하나에서 열 개의 작은 큐브로 선이 뻗는 opencode-team 배너" width="750" height="321"></div></figure>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--type">
+      <div class="section-head">
+        <h2 id="close-h">git clone 한 줄로 시작하세요</h2>
+        <p>MIT 라이선스. 포크와 수정은 자유입니다.</p>
+      </div>
+      <a class="btn btn--primary btn--xl btn--wide" href="https://github.com/pinion05/opencode-team">스킬 설치하기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><img loading="lazy" src="assets/brand/logo.png" alt="opencode-team" width="290" height="40"></a>
+          <p class="footer__lede">OpenCode 에이전트를 팀으로 만드는 스킬.</p>
+        </div>
+        <div class="span-2 footer__col"><h3>제품</h3><ul><li><a href="#console">세션과 보고</a></li><li><a href="#graph">팬아웃과 팬인</a></li><li><a href="#flow">세 단계 팬인</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>측정</h3><ul><li><a href="#proof">측정 기록</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>설치</h3><ul><li><a href="#install">설치와 제거</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>질문</h3><ul><li><a href="#faq">자주 묻는 질문</a></li><li><a href="https://github.com/pinion05/opencode-team/issues">GitHub 이슈</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 pinion05</span>
+        <a href="https://github.com/pinion05/opencode-team/blob/main/LICENSE">MIT License</a>
+        <a href="https://github.com/pinion05/opencode-team">GitHub</a>
+        <div class="socials"></div>
+        <span class="t-small muted">OpenCode v2.4.3 에서 실측.</span>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="assets/diagrams/mount.js"></script>
+<script type="module">
+  // the bar marks the section on screen: one link at a time, the band's three sections through its one menu word
+  const bar = [...document.querySelectorAll('.nav__links > .nav__item > .nav__link')];
+  const io = new IntersectionObserver(es => {
+    for (const e of es) {
+      const on = bar.filter(a => a.getAttribute('href') === '#' + e.target.id || (a.dataset.for || '').split(' ').includes(e.target.id));
+      if (e.isIntersecting) { bar.forEach(a => a.classList.remove('is-current')); on.forEach(a => a.classList.add('is-current')); }
+    }
+  }, { rootMargin: '-40% 0px -55% 0px' });
+  for (const s of document.querySelectorAll('main > section[id]')) io.observe(s);
+</script>
+</body>
+</html>
