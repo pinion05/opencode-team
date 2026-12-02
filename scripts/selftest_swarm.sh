@@ -227,7 +227,7 @@ run "$T" new stuck4 --model p/m1 --id ses_fresh
 run "$T" stop ses_fresh
 check "stop: 평면 {interrupted:true} 도 성공(#51)" "$RC $OUT" "0 interrupted"
 run "$T" info ses_stuck2
-has "info: 로딩 교착 표기(#51)" "state  : loading(" "$OUT"
+has "info: 첫 토큰 대기는 중립 표기(#80)" "state  : starting(" "$OUT"
 
 printf '첫째 할 일\n# 주석\n둘째 할 일\n셋째 할 일\n' >"$work/todo.txt"; printf '리뷰할 메모 본문\n' >"$work/note.txt"
 head -c 70000 /dev/zero | tr '\0' x >"$work/big.txt"

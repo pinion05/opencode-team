@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 2.1.3
+version: 2.1.4
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -271,7 +271,7 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
     `timeout` 은 셸 함수를 못 돌린다. `team.sh` 가 이걸 전부 처리하니 되도록 `team.sh` 를 써라.
     `--model`·`--agent`·`--cwd` 도 생성 전에 검증한다(모르는 모델로 세션이 조용히 만들어지는 사고 방지).
     **플래그 파서 공통**: `--k=v` 형식과 `--`(이후는 전부 위치 인자 — `-` 로 시작하는 텍스트를 보낼 때)를 지원하고, 모르는 플래그·초과 위치 인자·값 없는 옵션은 전부 에러다(조용히 버리지 않는다).
-    `--model` 검증은 `model.list` 가 비면(서버가 `--standalone`/stdio) `opencode models` 로 대신한다 — 그래도 실패하면 `TEAM_API_FLAGS=--standalone` 을 준다. `stop` 은 중단이 안 됐으면(로딩 중 교착) exit 1 — 지우려면 `kill`.
+    `--model` 검증은 `model.list` 가 비면(서버가 `--standalone`/stdio) `opencode models` 로 대신한다 — 그래도 실패하면 `TEAM_API_FLAGS=--standalone` 을 준다. `stop` 은 중단이 안 됐으면(`starting` 이 몇 분 지속되는 교착) exit 1 — 지우려면 `kill`.
     **`team.sh` 는 python·jq·node 없이 돈다** — 응답 파싱은 전부 스킬 안의 POSIX awk 라이브러리(`scripts/json.sh`+`json.awk`, gawk 전용 문법 없음·mawk 1.3.4 로 실측)라 설치 요구는 `opencode` CLI 과 bash·awk·coreutils 뿐이다(회귀 테스트가 python 이 없는 PATH 로 같은 걸 확인한다). 빈 응답이면 조용히 exit 1, 잘못된 JSON 이면 stderr 한 줄로 끊는다 — 전엔 파싱 실패가 조용히 빈 값이 돼 `say` 가 빈 오류로 죽었다(이슈 #7).
     **`opencode` 는 zsh PATH 에 없는 경우가 많다** (`~/.local/bin` 은 bash 로그인 셸에만 잡힘).
     `team.sh` 는 `OC_BIN` 을 스스로 해소하므로, 직접 호출이 필요하면 먼저 `OC_BIN` 을 export 하거나

@@ -247,7 +247,7 @@ BEGIN {
     printf "agent  : %s | model: %s/%s | variant: %s\n", pyget(jc1(d, "agent")), sval(jc1(m, "providerID"), ""), sval(jc1(m, "id"), ""), pyget(jc1(m, "variant"))
     printf "cwd    : %s\n", pyget(jc1(jc1(d, "location"), "directory"))
     st = jstate(d)
-    if (st == "running" && !truthy(jc1(tk, "input"))) st = "loading(busy·tokens 0 — 교착 가능, #51)"
+    if (st == "running" && !truthy(jc1(tk, "input"))) st = sprintf("starting(%ds · 첫 토큰 대기 — 수십 초 넘으면 #51 교착 의심)", (A[1] - num(jc1(jc1(d, "time"), "busy"))) / 1000)
     printf "state  : %s\n", st
     printf "tokens : %s\n", (tk < 0 ? "null" : jser(tk))
 }
@@ -530,7 +530,7 @@ case "$cmd" in
     sid="${POS[0]:-${OPENCODE_SESSION_ID:-}}"
     [ -n "$sid" ] || err "usage: info <ses_id>"
     guard_sid "$sid"
-    api session.get --param "sessionID=$sid" | jrun "$INFO_AWK"
+    api session.get --param "sessionID=$sid" | jrun "$INFO_AWK" "$(date +%s%3N)"
     api session.message.list --param "sessionID=$sid" --param "type=idle" --param "limit=1" | jrun "$INFO_LAST_AWK"
     ;;
 

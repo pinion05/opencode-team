@@ -124,9 +124,9 @@ check "read 본문: --tools 긴 input 은 160자에서 자름" "$(runout READ_AW
 ${pre}${jpre}$(printf '%s' "$y" | cut -c1-$((160 - ${#jpre})))"
 check "read 본문: 마지막 실행 중단 표시" "$(runout READ_AWK '[{"time": {"created": 1}, "type": "assistant", "content": [{"type": "text", "text": "x"}]}, {"time": {"created": 2}, "type": "idle", "outcome": "interrupted"}]' last 1 0)" $'0|--- assistant\nx\n[last run: interrupted]'
 check "read 본문: 마지막 실행 실패 사유" "$(runout READ_AWK '[{"time": {"created": 2}, "type": "idle", "outcome": "failed", "error": {"type": "ProviderError", "message": "boom"}}]' all 1 0)" $'0|[last run: failed — ProviderError: boom]'
-check "info 본문: busy + tokens 0 → loading(#51)" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10}, "tokens": {}}' | sed -n 's/^state  : //p')" 'loading(busy·tokens 0 — 교착 가능, #51)'
-check "info 본문: tokens 있으면 running" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10}, "tokens": {"input": 5}}' | sed -n 's/^state  : //p')" 'running'
-check "info 본문: idle" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10, "idle": 11}, "tokens": {}}' | sed -n 's/^state  : //p')" 'idle'
+check "info 본문: busy + tokens 0 → starting(경과 초, 교착 단정 없음 #80)" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10000}, "tokens": {}}' 13000 | sed -n 's/^state  : //p')" 'starting(3s · 첫 토큰 대기 — 수십 초 넘으면 #51 교착 의심)'
+check "info 본문: tokens 있으면 running" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10}, "tokens": {"input": 5}}' 20000 | sed -n 's/^state  : //p')" 'running'
+check "info 본문: idle" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10, "idle": 11}, "tokens": {}}' 20000 | sed -n 's/^state  : //p')" 'idle'
 check "info 본문: 표시 형식(없는 필드는 None, tokens 는 json.dumps 모양)" "$(runout INFO_AWK '{"id": "ses_a", "title": "t \"q\"", "agent": "general", "model": {"providerID": "p", "id": "m", "variant": "low"}, "tokens": {"input": 5, "cache": {"read": 1}}}' | tr '\n' '|')" '0|id     : ses_a|parent : None|title  : t "q"|agent  : general | model: p/m | variant: low|cwd    : None|state  : idle|tokens : {"input": 5, "cache": {"read": 1}}'
 check "info 본문: tokens 없음 → null" "$(runout INFO_AWK '{"id": "ses_a"}' | sed -n 's/^tokens : //p')" 'null'
 check "info 둘째: last run succeeded 는 뒤에 빈칸(python print 모양)" "$(runout INFO_LAST_AWK '[{"outcome": "succeeded"}]')" $'0|last run: succeeded '
