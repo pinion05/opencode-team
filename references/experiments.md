@@ -189,12 +189,12 @@ B 에게 팔로업: "subagent 도구로 손자를 띄워라, 안 되면 API 로"
   못 찾아 파일 끝까지 삼킨다(`f() { true || err "x" }` → BREAK, `err "x"; }` → OK, `err "x" }` 멀티라인 → OK).
   글자(한글·`…`·`${}`)는 무관. 한 줄 "last-command-in-quotes" 토글 실험으로 확정. **함수는 여러 줄로.**
 - **selftest 안의 파이썬 heredoc 인용**: `"$( … python3 -c '…(" ".join(…))…' )"` 형태가 bash 구문을 깨뜨린다 →
-  유닛 검사를 `scripts/selftest_unit.py` 로 분리. 또한 "한 줄 지우기"로 범인 줄을 찾는 기계적 방법이 유효했다.
+  유닛 검사를 `scripts/selftest_unit.py` 로 분리(현재는 python 없는 `selftest_unit.sh` — 파서 배터리 + 로직 본문 유닛). 또한 "한 줄 지우기"로 범인 줄을 찾는 기계적 방법이 유효했다.
 
 ## team.sh 를 만들면서 잡은 버그 (다시 만들 때 참고)
 
 1. `timeout "$to" api …` → `api` 는 셸 함수라 `timeout` 이 못 찾음. `timeout "$to" opencode api …`.
-2. `cmd | python3 - <<'PY'` → heredoc 가 파이프 stdin 을 덮어쓴다. `python3 -c '…'` 로.
+2. `cmd | python3 - <<'PY'` → heredoc 가 파이프 stdin 을 덮어쓴다. `python3 -c '…'` 로. (python 제거 후에는 해당 없음 — 파이프 리더는 `scripts/json.sh` 의 `jget`/`jrun`, 표준입력을 그대로 읽는다.)
 3. bash 단어 분할 → 제목의 공백이 깨짐. 배열 `"${b[@]}"` 로.
 4. `json.dumps` 를 두 번 해 본문에 따옴표가 붙음. 객체 조립은 한 번만.
 5. 한 줄 함수 `f() { … "str" }` 는 `}` 인식 실패 → 여러 줄로 쓴다(위 E14 보정).

@@ -187,16 +187,16 @@ $T kill ses_xxx                         # 세션 삭제(자식까지) — 손자
 **타임라인 확인** (오케스트레이터가 "언제 끝났나" 를 검증할 때 — `info` 의 `time` 은 비어 있으므로 메시지로 본다):
 
 ```bash
-# 워커의 시작·종료 시각: user 메시지 created → 마지막 idle 이벤트 created
-opencode api session.message.list --param sessionID=ses_xxx --param limit=200 2>/dev/null \   # PATH 에 없으면 team.sh 처럼 ~/.opencode/bin 등 절대경로
- | python3 -c '
-import sys,json,datetime as dt
-msgs=sorted(json.load(sys.stdin).get("data") or [], key=lambda m: (m.get("time") or {}).get("created", 0))   # 응답 순서를 가정하지 않는다
-f=lambda ms: dt.datetime.fromtimestamp(ms/1000).strftime("%H:%M:%S") if ms else "-"
-u=[m for m in msgs if m.get("type")=="user"]; i=[m for m in msgs if m.get("type")=="idle"]
-if u: print("start:", f(u[0]["time"]["created"]))
-if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
+. ~/.agents/skills/opencode-team/scripts/json.sh   # 스킬 공용 JSON 파서(POSIX awk) — python·jq 없이 응답을 읽는다. team.sh 도 이걸 쓴다
+# opencode 가 PATH 에 없으면 team.sh 처럼 ~/.opencode/bin 등 절대경로
+read -r s e o < <(opencode api session.message.list --param sessionID=ses_xxx --param limit=200 2>/dev/null \
+  | jrows .data time.created type outcome | sort -n | awk -F'\t' '$2 == "user" && !s { s = $1 } $2 == "idle" { e = $1; o = $3 } END { print s + 0, e + 0, o }')
+if [ "${s:-0}" -gt 0 ]; then echo "start: $(date -d @$((s / 1000)) +%T)"; fi   # 워커의 시작 = user 메시지 created. macOS 는 date -r "$((s / 1000))"
+if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi   # 종료 = 마지막 idle 이벤트 created + outcome
 ```
+
+`jrows <배열 경로> <부분 경로…>` 는 배열 원소마다 고른 필드 값을 TAB 으로 한 줄에 찍는다(awk·sort 후처리용. 응답 순서는 가정하지 않고 `sort -n`).
+스칼라 하나만 필요하면 `jget '.data.id'`, 목록은 `jlist '.data[].id'`, 개수는 `jcount .data`. 표준입력이 비면 조용히 exit 1, 잘못된 JSON 이면 stderr 한 줄 + exit 2 다.
 
 `team.sh read` 는 이 `session.message.list` 를 감싼 것이다. 응답 메시지 `type` 은 `assistant`/`user`/
 `idle`(완료 이벤트)/`system`/`synthetic` 이 섞여 오므로 **`type` 으로 필터**해야 한다.
@@ -274,7 +274,7 @@ if i: print("end  :", f(i[-1]["time"]["created"]), i[-1].get("outcome"))'
     `--model`·`--agent`·`--cwd` 도 생성 전에 검증한다(모르는 모델로 세션이 조용히 만들어지는 사고 방지).
     **플래그 파서 공통**: `--k=v` 형식과 `--`(이후는 전부 위치 인자 — `-` 로 시작하는 텍스트를 보낼 때)를 지원하고, 모르는 플래그·초과 위치 인자·값 없는 옵션은 전부 에러다(조용히 버리지 않는다).
     `--model` 검증은 `model.list` 가 비면(서버가 `--standalone`/stdio) `opencode models` 로 대신한다 — 그래도 실패하면 `TEAM_API_FLAGS=--standalone` 을 준다. `stop` 은 중단이 안 됐으면(로딩 중 교착) exit 1 — 지우려면 `kill`.
-    **`python3` 이 없으면 `team.sh` 는 시작에서 명확히 끊는다**(`TEAM_PYTHON` 으로 경로 지정) — 전엔 파싱이 조용히 빈 값이 돼 `say` 가 빈 오류로 죽었다.
+    **`team.sh` 는 python·jq·node 없이 돈다** — 응답 파싱은 전부 스킬 안의 POSIX awk 라이브러리(`scripts/json.sh`+`json.awk`, gawk 전용 문법 없음·mawk 1.3.4 로 실측)라 설치 요구는 `opencode` CLI 과 bash·awk·coreutils 뿐이다(회귀 테스트가 python 이 없는 PATH 로 같은 걸 확인한다). 빈 응답이면 조용히 exit 1, 잘못된 JSON 이면 stderr 한 줄로 끊는다 — 전엔 파싱 실패가 조용히 빈 값이 돼 `say` 가 빈 오류로 죽었다(이슈 #7).
     **`opencode` 는 zsh PATH 에 없는 경우가 많다** (`~/.local/bin` 은 bash 로그인 셸에만 잡힘).
     `team.sh` 는 `OC_BIN` 을 스스로 해소하므로, 직접 호출이 필요하면 먼저 `OC_BIN` 을 export 하거나
     `"$HOME/.local/bin/opencode"` 절대경로를 써라. 실측(2026-12-02): `opencode api …` → `command not found`.
