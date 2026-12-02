@@ -181,14 +181,20 @@ has "TEAM_API_FLAGS: 요청에 --standalone" "api --standalone session.create" "
 run FAKE_MODEL_LIST_EMPTY=1 "$T" new empty --model p/m1 --id ses_el_a
 check "new --model: model.list 비면 CLI 목록으로 검증(#50)" "$RC $OUT" "0 ses_el_a"
 run FAKE_MODEL_LIST_EMPTY=1 "$T" new empty --model p/nope --id ses_el_b
-check "new --model: 없으면 여전히 거절(#50)" "$RC" 1; has "new --model: CLI 기준 목록 안내" "이 provider 모델: m1" "$ERR"
+check "new --model: 없으면 여전히 거절(#50)" "$RC" 1; has "new --model: CLI 기준 목록 안내" "이 provider 의 모델: m1, m2" "$ERR"
 run FAKE_MODEL_LIST_EMPTY=1 "$T" new empty --model q/m1 --id ses_el_c
 check "new --model: CLI 에 없는 provider 거절(#50)" "$RC" 1; has "new --model: provider 없음 안내" "provider 없음: q" "$ERR"
 
 # 10d) agent.list 가 비어도(standalone 모드, #55) --agent 검증만 건너뛰고 생성한다
 run FAKE_AGENT_EMPTY=1 "$T" new emptyagent --model p/m1 --id ses_ae
-check "new: agent.list 0개 → 경고 후 생성(#55)" "$RC $OUT" "0 ses_ae"; has "new: 0개 안내에 policies 오진 없음" "agent.list 가 비어 있어" "$ERR"
+check "new: agent.list 0개 → 경고 후 생성(#55)" "$RC $OUT" "0 ses_ae"; has "new: 0개 안내에 policies 오진 없음" "agent.list 가 비어 있습니다" "$ERR"
 check "new: 0개 안내에 policies 없음" "$(tf "$(printf '%s' "$ERR" | grep -c policies)")" False
+# 10d2) 기동 직후 첫 model.list 가 잠깐 비어도(1~3초, #59) 재조회해서 성공 — 1초로 'provider 없음'을 단정하지 않는다
+run FAKE_MODEL_LIST_EMPTY=1 "$T" new cold --model p/m1 --id ses_cold1
+check "new --model: 첫 model.list 가 비어도 재조회 후 생성(#59)" "$RC $OUT" "0 ses_cold1"
+run FAKE_MODEL_LIST_EMPTY=1 FAKE_AGENT_EMPTY_FIRST=1 "$T" new cold2 --model p/m1 --id ses_cold2
+check "new: agent.list 첫 조회만 비어도 재조회 후 생성(#59)" "$RC $OUT" "0 ses_cold2"
+check "new: 재조회로 성공하면 빈 목록 경고 없음(#59)" "$ERR" ""
 # 10e) stop: interrupt 가 "대상 없음"인데 세션이 busy(로딩 교착)면 성공으로 보고하지 않는다(#51)
 run FAKE_STUCK=ses_stuck "$T" new stuck --model p/m1 --id ses_stuck
 run "$T" stop ses_stuck

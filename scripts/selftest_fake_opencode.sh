@@ -3,7 +3,7 @@
 # 요청(-d 본문)은 진짜 공용 라이브러리(scripts/json.sh)로 파싱하고, 응답은 진짜 서버와 같은 모양의 JSON 이라 team.sh/swarm.sh/graph.sh 의
 # 파서 경로가 그대로 돈다. 가짜라도 요청 본문을 문자열로 자르지 않는다.
 # 스위치(콤마 목록, * = 전부): FAKE_FAIL_SEND(session.prompt 에러) · FAKE_FAIL_CREATE(session.create 에러) · FAKE_HANG_SEND(30s 무응답)
-#   · FAKE_STUCK(로딩 교착: busy 인데 실행 에이전트 없음, #51) · FAKE_FAIL_RUN(outcome=failed) · FAKE_MODEL_LIST_EMPTY(#50) · FAKE_AGENT_EMPTY(#55)
+#   · FAKE_STUCK(로딩 교착: busy 인데 실행 에이전트 없음, #51) · FAKE_FAIL_RUN(outcome=failed) · FAKE_MODEL_LIST_EMPTY(#50) · FAKE_AGENT_EMPTY(#55) · FAKE_MODEL_LIST_EMPTY=N/FAKE_AGENT_EMPTY_FIRST=N(처음 N회만 빈 목록, #59)
 # 상태: FAKE_STATE/calls(인자를 공백으로 이은 호출 로그, 플래그 제거 전 원문) · prompts/NNNNNN(1줄 = 세션 id, 2줄부터 = 본문 그대로)
 #       · sessions/<sid>/{id,title,parentID,agent,model,t_created,t_updated,[t_busy],[t_idle],active,msgs.jsonl(한 줄 = 메시지 JSON)}
 # 워커는 받은 내용을 곧바로 요약해 답하고 끝난다(동기 실행 흉내): "--- 항목 ---" → "ACK item: <첫 줄>", 아니면 "ACK results=<'--- 결과 ' 개수>".
@@ -41,11 +41,17 @@ session_json() {
 need_sess() { [ -d "$(sdir "${P[sessionID]:-}")" ] || { echo "HTTP 404 unknown session ${P[sessionID]:-}"; exit 1; }; }
 case "$op" in
   model.list)
-    [ -n "${FAKE_MODEL_LIST_EMPTY:-}" ] && printf '{"data": []}\n' || printf '{"data": [{"providerID": "p", "id": "m1"}, {"providerID": "p", "id": "m2"}]}\n' ;;
+    # FAKE_MODEL_LIST_EMPTY=N: 처음 N회만 빈 목록(기동 직후 잠깐 비는 구간, #59). 호출 횟수는 calls 로 센다.
+    c="$(grep -c '^api model.list' "$S/calls" 2>/dev/null)"; c=${c:-0}
+    if [ -n "${FAKE_MODEL_LIST_EMPTY:-}" ] && { [ "$FAKE_MODEL_LIST_EMPTY" != 0 ] && [ "$c" -le "$FAKE_MODEL_LIST_EMPTY" ] || [ "$FAKE_MODEL_LIST_EMPTY" = 0 ]; }; then printf '{"data": []}\n'
+    else printf '{"data": [{"providerID": "p", "id": "m1"}, {"providerID": "p", "id": "m2"}]}\n'; fi ;;
   agent.list)
     # 서버 로케이션처럼: 파라미터가 있으면 그 디렉터리에만 에이전트가 있다(없으면 빈 목록 — cwd 스코프, 이슈 #50)
     out='[{"id": "general"}, {"id": "explore"}]'; [ -z "${P[location[directory]]:-}" ] || out='[{"id": "general"}]'
     [ -z "${FAKE_AGENT_EMPTY:-}" ] || out='[]'   # --standalone 서버처럼 항상 0개(#55)
+    if [ -n "${FAKE_AGENT_EMPTY_FIRST:-}" ]; then   # 처음 N회만 빈 목록(기동 직후, #59)
+      c="$(grep -c '^api agent.list' "$S/calls" 2>/dev/null)"; c=${c:-0}; [ "$c" -gt "$FAKE_AGENT_EMPTY_FIRST" ] && out='[{"id": "general"}, {"id": "explore"}]'
+    fi
     printf '{"data": %s}\n' "$out" ;;
   session.create)
     id="$(bval .id)"; [ "$id" != null ] || id="ses_$(( $(ls "$S/sessions" | wc -l) + 1 ))"

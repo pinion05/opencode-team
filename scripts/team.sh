@@ -125,8 +125,14 @@ model_json() {
   [[ "$m" == */* ]] || err "--model 은 provider/model[#variant] 형식: $m"
   p="${m%%/*}"; id="${m#*/}"
   if [[ "$id" == *"#"* ]]; then v="${id#*#}"; id="${id%%#*}"; fi
-  src="$(api_try model.list)" || err "model.list 실패 — 모델 검증을 못 했습니다: $src"
-  local n=0; n="$(printf '%s' "$src" | jcount .data 2>/dev/null)" || n=0   # model.list 의 data 가 비었나(없어도 0)
+  # 기동 직후 첫 model.list 가 잠깐 비는 구간이 있다(#59) — 1초로 바로 '없음'을 단정하지 않고 TEAM_FETCH_TRIES 회 재조회한다.
+  local tries="${TEAM_FETCH_TRIES:-3}" n=0
+  while :; do
+    src="$(api_try model.list)" || err "model.list 실패 — 모델 검증을 못 했습니다: $src"
+    n="$(printf '%s' "$src" | jcount .data 2>/dev/null)" || n=0   # model.list 의 data 가 비었나(없어도 0)
+    [ "$n" != 0 ] || [ "$tries" -le 1 ] || { tries=$((tries - 1)); sleep 1; continue; }
+    break
+  done
   [ "$n" != 0 ] || {
     # model.list 가 비는 환경이 있다(#50: --standalone/stdio 서버). 단발 조회를 믿지 않고 CLI(oc models) 목록으로 검증한다.
     local cli; cli="$(timeout "${TEAM_TIMEOUT:-30}" "$OC_BIN" models ${API_FLAGS[@]+"${API_FLAGS[@]}"} 2>/dev/null || true)"
@@ -146,11 +152,15 @@ model_json() {
 }
 
 validate_agent() {
-  local out rc=0
-  out="$(api agent.list | jrun "$AGENT_AWK" "$1" 2>&1)" || rc=$?
+  local out rc=0 tries="${TEAM_FETCH_TRIES:-3}"
+  while :; do
+    rc=0; out="$(api agent.list | jrun "$AGENT_AWK" "$1" 2>&1)" || rc=$?
+    [ "$rc" -ne 4 ] || [ "$tries" -le 1 ] || { tries=$((tries - 1)); sleep 1; continue; }   # 기동 직후 빈 목록(#59) — 재조회
+    break
+  done
   [ "$rc" -eq 0 ] && return 0
   # 빈 목록은 환경 탓인 경우가 많다(#55: --standalone/stdio 서버는 agent.list 가 항상 0) — 거절 대신 경고하고 생성한다(AGENT_AWK 의 exit 4).
-  [ "$rc" -eq 4 ] && { echo "[team.sh] agent.list 가 비어 있어 --agent 검증을 건너뜁니다 — 이 서버 모드에서는 장기 서버(opencode serve)·agents 설정을 확인하세요" >&2; return 0; }
+  [ "$rc" -eq 4 ] && { echo "[team.sh] agent.list 가 비어 있습니다(재조회 ${TEAM_FETCH_TRIES:-3}회) — --agent 검증을 건너뜁니다(기동 직후면 잠시 뒤 재시도)" >&2; return 0; }
   err "$out"
 }
 
