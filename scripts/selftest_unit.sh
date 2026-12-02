@@ -169,6 +169,11 @@ in90="$(printf 'a%.0s' {1..90})"; in81="$(printf '가%.0s' {1..81})"; in80="$(pr
 check "inbox 본문: 80자 넘으면 79자+… 로 잘림 표시(#60)" "$(rawout INBOX_AWK "{\"data\": [{\"id\": \"m1\", \"type\": \"user\", \"payload\": {\"text\": \"sleep 90 ${in90}-END\"}}]}")" "0|m1 user None | sleep 90 $(printf 'a%.0s' {1..70})…"
 check "inbox 본문: 한글은 문자 수로 79자+…, 80자 이하는 그대로(#60)" "$(rawout INBOX_AWK "{\"data\": [{\"id\": \"m2\", \"type\": \"user\", \"payload\": {\"text\": \"${in81}-END\"}}, {\"id\": \"m3\", \"type\": \"user\", \"payload\": {\"text\": \"$in80\"}}]}")" "0|m2 user None | $(printf '가%.0s' {1..79})…"$'\n'"m3 user None | $in80"
 
+check "jobj: 값 중간의 JMARK(중첩 마커)는 명확히 거절(#76)" "$(jobj "nodes=${JMARK}[{\"w\":\"${JMARK}[1,2]\"}]" 2>&1; echo "rc=$?")" "json: 값 중간에 JMARK 가 있다 — 중첩 마커는 지원하지 않는다(안쪽부터 jobj 로 조립해 통째로 넘길 것)
+rc=2"
+check "jobj: 안쪽부터 조립해 통째로 넘기면 중첩이 된다(#76)" "$(inner="$(jobj "w=${JMARK}[1,2]")"; jobj "nodes=${JMARK}[$inner]" | jget '.nodes[0].w[1]')" 2
+check "jobj: 따옴표 밖 중첩도 같은 안내(#76)" "$(jobj "n=${JMARK}[${JMARK}1]" 2>&1 | grep -c '중첩 마커는 지원하지 않는다')" 1
+
 echo "---- unit: pass=$PASS fail=$FAIL"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$W"
 [ "$FAIL" -eq 0 ]

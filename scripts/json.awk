@@ -330,6 +330,7 @@ function write_obj(   mark, out, i, a, k, v, first) {
         if (a == "") continue
         k = a; sub(/=.*$/, "", k); v = substr(a, length(k) + 2)
         out = out (first ? "" : ", ") "\"" jesc(k, 1) "\": "
+        if (index(substr(v, 2), mark)) { printf "json: 값 중간에 JMARK 가 있다 — 중첩 마커는 지원하지 않는다(안쪽부터 jobj 로 조립해 통째로 넘길 것)\n" > "/dev/stderr"; exit 2 }
         if (index(v, mark) == 1) out = out raw_json(substr(v, length(mark) + 1))
         else out = out "\"" jesc(v, 1) "\""
         first = 0
