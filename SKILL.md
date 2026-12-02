@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 2.0.8
+version: 2.0.9
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -221,7 +221,7 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
   직접 — 싼 모델의 수치는 2개 이상 일치 또는 직접 재검증 후 채택. 실측·비용 레버: `references/swarm-notes.md`.
 
 **B. 질의응답 (ask)** — 긴 작업 중인 워커에게 바로 물어보기: `$T say ses_워커 "지금 진행률?"`.
-  워커는 현재 도구 호출 끝난 직후 답하고 원래 작업을 계속한다.
+  워커는 현재 도구 호출 끝난 직후 답한다 — 원래 작업을 계속하는지는 모델·타이밍에 달려 있다(보장 없음). 답 뒤 `wait`+`read` 으로 산출물을 확인하고 남은 일이 있으면 다시 `send`.
 
 **C. 핸드오프** — A 가 끝나면(background-result 수신) A 의 결과를 요약해 B 에게:
   `$T send ses_B "A 의 결과: … 이걸 가지고 다음 단계 처리"`. B 는 그 맥락을 유지한 채 이어간다.
