@@ -217,6 +217,16 @@ printf '"[rl] #1 relapse"' > "$state/sessions/ses_relapse91/title"
 run "$SW" status rl --parent ses_root
 check "status: 재실행 중(직전 succeeded)은 성공에 안 셈(#91)" "$(tf "$(printf '%s' "$OUT" | grep -c '직전 실행: succeeded')") $(tf "$(printf '%s' "$OUT" | grep -c '실행 중 1 · 성공 0 · 실패 0')")" "True True"
 
+run "$T" stop ses_nope97
+check "stop: 없는 세션 → rc 1(#97)" "$RC" 1; has "stop: 없는 세션 안내(#97)" "세션 없음: ses_nope97" "$ERR"
+n0="$(calls_n "api session.prompt --param sessionID=ses_sayto ")"
+run FAKE_SAY_TO=ses_sayto "$T" say ses_sayto "Q-queue" --queue --timeout 2
+check "say --queue: 선행 wait 타임아웃 → 124·보내지 않음(#96)" "$RC $(( $(calls_n "api session.prompt --param sessionID=ses_sayto ") - n0 ))" "124 0"
+has "say --queue: '보내지 않았다' 문구(#96)" "메시지를 보내지 않았다" "$ERR"
+TB="$work/tbin"; mkdir -p "$TB"; printf '#!/bin/sh\nfor a in "$@"; do shift; [ -n "${FIRST:-}" ] || { FIRST=1; [ "$a" -gt 1 ] 2>/dev/null && a=1; }; set -- "$@" "$a"; done\nexec /usr/bin/timeout "$@"\n' > "$TB/timeout"; chmod +x "$TB/timeout"
+"$TB/timeout" 5 sleep 0.2 && e0=$(date +%s) && run env PATH="$TB:$PATH" FAKE_SAY_TO=ses_sayto "$T" wait ses_sayto --timeout 3; e1=$(date +%s)
+check "wait: 서버 한계보다 짧은 조각으로 나눠 --timeout 까지 대기(#94)" "$RC $((e1 - e0 >= 2)) $(tf "$(printf '%s' "$ERR" | grep -c '실패')")" "124 1 False"
+
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"

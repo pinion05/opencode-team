@@ -135,7 +135,7 @@ case "$CMD" in
     started="$(jget '.started' < "$W/plan.json" 2>/dev/null | tr -dc '0-9' || true)"
     dur=0
     if uint "$started" && [ "$end" -gt "$started" ]; then dur=$((end - started)); fi
-    printf '%s\t%s\t%s\t%s\t%s\n' "$s" "$d" "$tk" "$f" "$dur" > "$W/done"
     bash "$DASH_SH" snapshot "$W" --ui swarm-dash.html >/dev/null 2>&1 || true
+    printf '%s\t%s\t%s\t%s\t%s\n' "$s" "$d" "$tk" "$f" "$dur" > "$W/done"
     ;;
 esac

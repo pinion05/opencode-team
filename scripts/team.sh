@@ -94,10 +94,14 @@ argc() {
 }
 
 wait_idle() {
-  local sid="$1" to="$2" rc=0
-  timeout "$to" "$OC_BIN" api ${API_FLAGS[@]+"${API_FLAGS[@]}"} experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || err "experimental.session.wait 실패 (세션 id 확인): $sid"
-  return $rc
+  local sid="$1" to="$2" rc=0 t0=$SECONDS slice
+  while :; do
+    slice=$((to - (SECONDS - t0))); [ "$slice" -le 300 ] || slice=300
+    rc=0; timeout "$slice" "$OC_BIN" api ${API_FLAGS[@]+"${API_FLAGS[@]}"} experimental.session.wait --param "sessionID=$sid" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    [ "$rc" -eq 124 ] || err "experimental.session.wait 실패 (rc=$rc): $sid — team.sh info $sid 로 세션 상태를 확인하세요"
+    [ $((SECONDS - t0)) -lt "$to" ] || return 124
+  done
 }
 
 model_json() {
@@ -436,7 +440,7 @@ case "$cmd" in
     sid="${POS[0]}"; to="${OPTS[--timeout]:-180}"
     [[ "$to" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $to"
     if [ -n "${OPTS[--queue]:-}" ]; then rc0=0; wait_idle "$sid" "$to" || rc0=$?
-      [ "$rc0" -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s) — --queue 는 현재 실행이 끝난 뒤 보냅니다" >&2; exit 124; }; fi
+      [ "$rc0" -eq 0 ] || { echo "[team.sh] 아직 실행 중 — 메시지를 보내지 않았다. 현재 실행이 끝난 뒤 다시 호출하거나 --timeout 을 늘리세요(즉시 큐에 넣으려면 send --queue)" >&2; exit 124; }; fi
     t0=$(( $(date +%s%3N) - 500 ))
     anchor="$(api session.message.list --param "sessionID=$sid" --param "order=desc" --param "limit=1" \
       | jrun "$ANCHOR_AWK")"
@@ -557,6 +561,10 @@ case "$cmd" in
     guard_sid "${POS[0]}"
     guard_self "${POS[0]}"
     ic="$(api session.interrupt --param "sessionID=${POS[0]}" -d '{}' 2>/dev/null)" || ic=''
+    if [ -z "$ic" ]; then
+      api_try session.get --param "sessionID=${POS[0]}" >/dev/null 2>&1 || err "세션 없음: ${POS[0]} — 삭제됐거나 오타다(team.sh kill 과 같은 실패)"
+      err "session.interrupt 가 실패했다 — team.sh info ${POS[0]} 로 상태를 확인하세요"
+    fi
     if [ "$(printf '%s' "$ic" | jrun "$STOP_IC_AWK" 2>/dev/null)" != false ]; then echo "interrupted"; rcs=0
     elif api session.get --param "sessionID=${POS[0]}" | jrun "$STOP_BUSY_AWK" 2>/dev/null; then
       echo "[team.sh] 로딩 중이라 중단할 수 없습니다(interrupt 대상 없음) — team.sh kill ${POS[0]} 로 세션을 지우거나 서버를 재시작하세요" >&2; rcs=1
