@@ -256,7 +256,7 @@ $(cat "$f")
       if [ -z "$last" ] && [ "${tin:-0}" = 0 ] && ! dispatched "$id"; then last="미투입(생성만 됨) — 같은 spawn 을 재실행하면 채워진다"; ni=$((ni+1))
       elif [ -z "$last" ]; then last="(아직 실행 결과 없음)"; fi
       el="$(sed -n 's/^state  : starting(\([0-9]*\)s .*/\1/p' <<<"$info")"
-      if [ "$st" = running ] && [ -n "$el" ] && [ "$el" -ge 60 ]; then last="정지 의심(첫 토큰 ${el}s 대기 — team.sh stop $id 후 같은 세션에 재지시)"; nst=$((nst+1)); fi
+      if [ "$st" = running ] && [ -n "$el" ] && [ "$el" -ge 180 ]; then last="정지 의심(첫 토큰 ${el}s 대기) — team.sh info 를 잠시 뒤 한 번 더 확인, 토큰이 그대로면 stop 후 같은 세션에 send 로 재지시"; nst=$((nst+1)); fi
       [ "$st" = running ] && nr=$((nr+1))
       if [ "$st" = idle ]; then case "$last" in failed*|interrupted*) nf=$((nf+1));; succeeded*) no=$((no+1));; esac
       elif [[ "$last" == succeeded* || "$last" == failed* || "$last" == interrupted* ]]; then last="직전 실행: $last"; fi
