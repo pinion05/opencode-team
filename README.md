@@ -6,20 +6,14 @@
 
 <p align="center">
   OpenCode 에이전트들을 <b>팀</b>으로 만드는 스킬.<br/>
-  설치되는 프로그램 0 · 백그라운드 데몬 0 · hook 0 · 매턴 시스템 프롬프트 오염 0.
+  설치되는 프로그램 0 · 백그라운드 데몬 0 · hook 0 · 컨텍스트 오염 0.
 </p>
 
 <p align="center">
   <a href="https://github.com/pinion05/opencode-team/releases"><img src="https://img.shields.io/github/v/tag/pinion05/opencode-team?style=flat-square" alt="version"></a>
   <img src="https://img.shields.io/badge/OpenCode-v2.4.3%20verified-181717?style=flat-square" alt="OpenCode v2.4.3 verified">
-  <img src="https://img.shields.io/badge/selftest-470%20checks-2ea44f?style=flat-square" alt="selftest">
   <img src="https://img.shields.io/badge/license-MIT-181717?style=flat-square" alt="MIT">
   <br/>
-  <img src="https://img.shields.io/badge/deps-0-2ea44f?style=flat-square" alt="deps 0">
-  <img src="https://img.shields.io/badge/daemon-0-2ea44f?style=flat-square" alt="daemon 0">
-  <img src="https://img.shields.io/badge/hooks-0-2ea44f?style=flat-square" alt="hooks 0">
-  <img src="https://img.shields.io/badge/always--on%20context-0-2ea44f?style=flat-square" alt="always-on context 0">
-  <img src="https://img.shields.io/badge/uninstall-rm%20-rf%20one%20folder-2ea44f?style=flat-square" alt="uninstall: rm -rf one folder">
 </p>
 
 <p align="center">
