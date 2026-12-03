@@ -497,7 +497,11 @@ case "$cmd" in
     parse_flags "" "" "$@"; argc 2 2
     [ ${#POS[@]} -ge 2 ] || err "usage: cancel <ses_id> <msg_id>"
     guard_sid "${POS[0]}"
-    api session.inbox.cancel --param "sessionID=${POS[0]}" --param "inboxID=${POS[1]}" >/dev/null && echo "cancelled ${POS[1]}"
+    inbox_has() { api session.inbox.list --param "sessionID=$1" | jrun "$INBOX_AWK" | cut -d' ' -f1 | grep -qxF -- "$2"; }
+    inbox_has "${POS[0]}" "${POS[1]}" || err "취소할 항목이 없습니다(이미 전달·취소됐거나 오타): ${POS[1]} — team.sh inbox ${POS[0]} 로 확인"
+    api session.inbox.cancel --param "sessionID=${POS[0]}" --param "inboxID=${POS[1]}" >/dev/null
+    inbox_has "${POS[0]}" "${POS[1]}" && err "취소했는데도 inbox 에 남아 있습니다: ${POS[1]}"
+    echo "cancelled ${POS[1]}"
     ;;
 
   ls)

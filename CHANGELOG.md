@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.8 — 2026-12-03
+
+- **#86** `cancel` 이 이미 전달·취소됐거나 존재하지 않는 msg_id 에도 `cancelled` rc=0 을 내던 것(서버의 `session.inbox.cancel` 이 조용히 rc=0) —
+  취소 전 \`inbox\` 에 항목이 있는지, 취소 후에도 남아 있지 않은지 확인해 없으면 \`취소할 항목이 없습니다(이미 전달·취소됐거나 오타): <id>\` rc 1.
+  **계약 변경**: v1.0.4 selftest 에만 있던 "이미 전달된 항목 cancel = no-op rc 0" 전제를 버림(문서 어디에도 없었음) — 없는 항목은 rc 1.
+  가짜 서버 \`session.inbox.list/cancel\`·`FAKE_QUEUE_INBOX` + 유닛 4개, 실서버 유닛 1개 갱신. 기본 491 · `--full` 555.
+
 ## 2.1.7 — 2026-12-03
 
 - **#84** `reduce --group K --allow-partial` 의 프롬프트 누락 문구가 `M − (이 그룹의 입력 수)` 로 계산돼, 다른 그룹에 간 살아남은 항목까지

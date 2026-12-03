@@ -212,7 +212,7 @@ r2=$("$T" send "$A" "IDEM again" --id "$IDEM"); sleep 1
 has "멱등 msg id: 원본 반환(새 메시지 없음)" "$IDEM" "$r2"
 check "멱등 msg id: 메시지 중복 없음" "1" "$(raw session.message.list --param "sessionID=$A" --param type=user --param limit=200 | jlist '.data[].id' 2>/dev/null | grep -cxF -- "$IDEM")"
 check "멱등 msg id: 그래도 세션은 1회 깨어남" "$((n0+2))" "$(idles "$A")"
-"$T" cancel "$A" "$IDEM" >/dev/null 2>&1 && ok "cancel: 이미 전달된 항목 = no-op" || bad "cancel: 이미 전달된 항목 = no-op" "에러"
+"$T" cancel "$A" "$IDEM" >/dev/null 2>&1 && bad "cancel: 이미 전달된 항목 → rc 1(#86)" "rc 0(거짓 성공)" || ok "cancel: 이미 전달된 항목 → rc 1(#86)"
 has "queue: idle 세션엔 즉시 전달" "QUEUE_OK" "$("$T" say "$A" 'Reply exactly: QUEUE_OK' --queue --timeout 150)"
 "$T" notify "$A" "NOTICE test" --label "n" --no-resume >/dev/null; has "notify --no-resume: inbox 에 synthetic" "synthetic" "$("$T" inbox "$A")"
 NID=$("$T" inbox "$A" | awk '{print $1}'); "$T" cancel "$A" "$NID" >/dev/null; check "cancel: inbox 비움" "0" "$("$T" inbox "$A" | wc -l | tr -d ' ')"

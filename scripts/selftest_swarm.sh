@@ -191,6 +191,15 @@ check "ls --parent <살아 있는 부모, 자식 0>: 빈 출력 rc 0(#83)" "$RC 
 run "$T" ls --parent ses_root
 check "ls --parent <자식 있는 부모>: 그대로(#83)" "$(tf "$(printf '%s' "$OUT" | grep -c '^ses_')") $(tf "$(printf '%s' "$ERR" | grep -c '부모 세션 없음')")" "True False"
 
+run FAKE_QUEUE_INBOX=ses_inbox86 "$T" new inbox86 --model p/m1 --id ses_inbox86
+run FAKE_QUEUE_INBOX=ses_inbox86 "$T" send ses_inbox86 "Q-c" --queue --id msg_86c
+run "$T" cancel ses_inbox86 msg_86nope
+check "cancel: 없는 msg_id → rc 1(#86)" "$RC" 1; has "cancel: 없는 msg_id 안내(#86)" "취소할 항목이 없습니다" "$ERR"
+run "$T" cancel ses_inbox86 msg_86c
+check "cancel: 있는 항목 → cancelled rc 0(#86)" "$RC $OUT" "0 cancelled msg_86c"
+run "$T" cancel ses_inbox86 msg_86c
+check "cancel: 재취소 → rc 1(#86)" "$RC" 1
+
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"

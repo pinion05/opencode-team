@@ -60,6 +60,11 @@ case "$op" in
     need_sess; sid="${P[sessionID]}"; d="$(sdir "$sid")"
     if hit FAKE_FAIL_SEND "$sid"; then echo "HTTP 400 prompt boom"; exit 1; fi
     if hit FAKE_HANG_SEND "$sid"; then sleep 30; fi
+    if hit FAKE_QUEUE_INBOX "$sid" && [ "$(bval .delivery)" = queue ]; then
+      mid="$(bval .id)"; [ "$mid" != null ] || mid="msg_q$(( $(cat "$d/inbox" 2>/dev/null | wc -l) + 1 ))"
+      printf '%s\n' "$(jobj "id=$mid" "type=user" "delivery=queue" "text=$(bval .text)")" >>"$d/inbox"
+      printf '{"data": {"id": "%s", "delivery": "queue"}}\n' "$mid"; exit 0
+    fi
     k=$(( $(nmsg "$d") + 1 ))
     mid="$(bval .id)"; [ "$mid" != null ] || mid="msg_$((k - 1))"
     txt="$(bval .text)"; [ "$txt" != null ] || txt=""
@@ -118,6 +123,13 @@ case "$op" in
     if hit FAKE_SAY_TO "${P[sessionID]}"; then sleep 30; fi
     if [ "$(cat "$d/active")" = 1 ]; then printf '0' >"$d/active"; printf '3' >"$d/t_idle"; printf '0' >"$d/t_busy"; fi
     printf '{"data": {"ok": true}}\n' ;;
+  session.inbox.list)
+    need_sess; d="$(sdir "${P[sessionID]}")"
+    if [ -s "$d/inbox" ]; then out=""; while IFS= read -r m; do [ -n "$out" ] && out+=", "; out+="$m"; done <"$d/inbox"; printf '{"data": [%s]}\n' "$out"; else printf '{"data": []}\n'; fi ;;
+  session.inbox.cancel)
+    need_sess; d="$(sdir "${P[sessionID]}")"
+    if [ -f "$d/inbox" ]; then grep -v "\"id\": \"${P[inboxID]}\"" "$d/inbox" >"$d/inbox.n" || true; mv "$d/inbox.n" "$d/inbox"; fi
+    exit 0 ;;
   session.remove)
     sid="${P[sessionID]:-}"; rm -rf "$(sdir "$sid")"; printf '{"data": {"id": "%s"}}\n' "$sid" ;;
   *) echo "HTTP 400 unknown op $op"; exit 1 ;;
