@@ -91,6 +91,11 @@ $G plan g.spec && $G run g.spec --dash   # run 은 셸 도구의 background 로.
 **대시보드** - `run` 에 `--dash` 를 붙이면 진행을 옵시디언 그래프 뷰처럼 중력으로 화면 중앙에 모이는 원형 노드 클러스터(입력 노드 = 안쪽 큰 원, 워커 1개 = 모체 둘레의 작은 위성)로 그리는 로컬 웹 페이지가 열린다 — 브라우저는 에이전트가 열지 않고,
 stdout 첫 줄의 주소를 사용자에게 전달하면 된다. 상태는 색이 아니라 모양으로 구분하고(대기 점선 링/실행 펄스/완료 채움+✓/실패 ✕+굵은 링/건너뜀 흐림), 노드·라벨은 겹치지 않게 배치되며 노드는 드래그할 수 있다. 서버는 런 종료 후 잠시(기본 600초) 뒤 스스로 종료하는 일시 프로세스다. nc 가 없으면 대신 종료 후 스냅샷 파일을 남긴다.
 
+**스웜 대시보드** - `swarm.sh spawn … --dash` 를 붙이면 스웜 전용 화면(`swarm-dash.html`)이 열린다. 왼쪽 메인 에이전트(핵)에서 워커마다 가로 막대가 세로로 촤라락 뻗어 나가고,
+막대는 **워커 실행 시간에 비례해 길어진다**(모든 막대가 같은 눈금 — 위쪽 0·15s·30s·1m·2m·5m·10m). 워커가 끝나면 막대가 번쩍이며 한 점으로 뭉쳐 스포크를 따라 메인으로 날아 들어가고,
+도착할 때마다 메인이 링 펄스와 함께 조금씩 커진다(안쪽 `도착/N`, 스포크 뿌리의 접점이 점등). 실패는 ✕ 표시로 제자리에 남는다. 브라우저는 열지 않는다 — stdout 첫 줄의 주소를 전달.
+서버는 모든 워커가 끝난 뒤 `--dash-linger`(기본 600초) 뒤 스스로 종료하고, 끝나기 전에 정적 스냅샷 `${TMPDIR:-/tmp}/opencode-swarm/<tag>/dashboard.html` 을 남긴다(nc 가 없으면 서버 대신 이 스냅샷만).
+
 그리고 이게 끝나면: `swarm.sh` 워커는 **끝날 때마다 부모(나)에게 자동 보고**한다. 폴링은 없다. `graph.sh` 워커는 부모 없는 루트라 아무도 깨우지 않고, 최종 출력만 한 번에 돌아온다. A 결과를 B에게 넘기는 것도 `send` 한 줄이고, 형제에게 보내면 응답은 그 형제의 부모로 돌아온다. 누가 답을 받는지는 설계 단계에서 정하면 된다.
 
 ## 03 · 왜 믿을 수 있는가
@@ -105,7 +110,7 @@ stdout 첫 줄의 주소를 사용자에게 전달하면 된다. 상태는 색�
 
 **블라인드 테스트.** 스킬 §6만 읽은 서브에이전트가, 지시 없이, 형제를 찾아 메시지를 보냈고 수신자의 보고가 부모에게 돌아왔다. 왕복이 성립한다.
 
-**470개 회귀 검사.** python·jq 없이, 모델 호출 없이 약 90초에 470개가 돈다(세션 없는 CI·도커에서도 돈다 — 세션 의존 검사는 SKIP), `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
+**560개 회귀 검사.** python·jq 없이, 모델 호출 없이 약 2분에 560개가 돈다(세션 없는 CI·도커에서도 돈다 — 세션 의존 검사는 SKIP), `--full` 이 나머지를 3분 안에 돈다. OpenCode 를 올린 뒤에도 한 번이면 깨진 게 있는지 안다. 모델 순응에 의존하는 검사는 재시도로 안정화했고, 실패하면 exit 1, 모델 한도 소진은 exit 2 로 구분한다.
 
 **지속 원시 사용(오트 테스팅) — 하루 17회차, 스킬 자체를 실사용으로 검증.** 이 저장소와 무관한 외부 오픈소스 이슈(총 15개 - shellcheck·hyperfine·delta·actionlint·just·uv·yq·bats·difftastic·bat 등)를 실제로 재현하는 작업을 스킬로만 수행하게 하는 자동화가 30분 간격으로 돈다. 각 회차는 완전히 격리된 도커 컨테이너에서 최신 `main` 을 clone 해 워커 3명 이상을 띄우고, 8개 점검 포인트(①`say --queue`·inbox/jobs/notify ②stop/cancel ③워커 실패 감지 ④120청크 swarm ⑤부모 kill→고아 ⑥graph `--group`/`--allow-partial` ⑦`--agent` 혼용 ⑧2-hop 인수인계)를 로테이션으로 하나씩 실사용 안에서 통과시킨다. **판정은 세션 DB 를 직접 읽어 한다** - 화면 캡처가 아니라 `idle` 이벤트의 `outcome` 으로 완료를 확인하고, 트랜스크립트에서 그 회차의 점검 명령이 실제로 호출됐는지 검색해 회수 보고한다. 17회차 중 성공 13(나머지는 실행 중 겹침 스킵) · 성공 회차 평균 962초 · 이 흐름이 스킬 버그 **10건을 잡아냈고(#58~#64, #67, #70, #71 - 이 중 6건은 당일 수정·폐쇄)**, 수정 커밋이 올라오면 다음 로테이션이 그대로 회귀 재검이 된다(예: #59 '첫 `new` 거짓 거부'는 수정 후 5회 연속 무재현으로 정착 확인). 이 회차들이 남긴 워커 토크 집계(8~1,271개 세션/회차)와 관찰 로그는 스킬이 주장하는 비용 구조가 실사용에서도 성립한다는 증거다. 현재 열린 이슈(#70 `jobs` 나열 누락, #71 `lines` 주석 투입)도 이 오트 테스팅이 찾은 것이다 - 안정적이라는 말은 "버그가 없다"가 아니라 **"버그가 계속 발견되고, 같은 흐름으로 계속 검증된다"는 뜻으로 쓴다.**
 
@@ -152,7 +157,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 
 | | 언제 | 핵심 |
 |---|---|---|
-| **A. 병렬 스웜** | 독립 청크 5~20개 | 저가 모델 2종 혼합, `swarm.sh spawn`(실패 격리·재실행은 빠진 것만) 또는 `split` + `--chunk-dir`, `status` 의 `failed` 는 재스폰 |
+| **A. 병렬 스웜** | 독립 청크 5~20개 | 저가 모델 2종 혼합, `swarm.sh spawn`(실패 격리·재실행은 빠진 것만) 또는 `split` + `--chunk-dir`, `status` 의 `failed` 는 재스폰. `--dash` 로 스웜 대시보드(첫 줄의 주소를 전달) |
 | **H. 팬인/팬아웃 그래프** | 계층 집계·항목별 다단계 파이프라인·분기→합류 | `graph.sh`: `split/lines/file` → `map`(항목마다 워커) → `reduce`(`--group` 부분 팬인). 워커는 루트 → 메인은 최종 출력만. `--dash` 로 진행 대시보드(첫 줄의 주소를 사용자에게 전달) |
 | **B. 질의응답** | 실행 중인 워커에게 바로 | `say` - 현재 도구 호출 끝난 직후 답하고 원래 작업 계속 |
 | **C. 핸드오프** | A 끝 → B 로 | A 결과를 요약해 `send` |
@@ -167,13 +172,14 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 |---|---|
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / cancel / ls / whoami / siblings / info / jobs / stop / kill / model` |
-| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir` 인라인 청크 |
+| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir` 인라인 청크, `spawn --dash` 스웜 대시보드 |
 | [`scripts/graph.sh`](scripts/graph.sh) | `plan / run` - 팬아웃/팬인 스펙 실행기. 워커는 루트 세션 → 메인에 중간 보고 없음 |
-| [`scripts/dash.sh`](scripts/dash.sh) | `serve / snapshot / stop` - `graph.sh run --dash` 가 띄우는 일시 로컬 대시보드 서버(nc 기반) |
-| [`scripts/dash-state.sh`](scripts/dash-state.sh) | `state` - 그래프 작업 디렉터리의 산편을 state.json 한 줄로 조립(요청마다 다시 읽는다) |
-| [`scripts/dash.html`](scripts/dash.html) | 대시보드 UI - 자기완결 단일 HTML(외부 자산 없음), 중력으로 모이는 원형 노드 클러스터(워커 = 위성), `/state.json` 을 1초마다 폴링 |
+| [`scripts/dash.sh`](scripts/dash.sh) | `serve / snapshot / stop` - `run --dash`·`spawn --dash` 가 띄우는 일시 로컬 대시보드 서버(bash + nc, 연결 1:1) |
+| [`scripts/dash-state.sh`](scripts/dash-state.sh) | `state` - 작업 디렉터리의 산편을 state.json 한 줄로 조립(요청마다 다시 읽는다). 그래프와 스웜(`mode=swarm`) 공용 |
+| [`scripts/dash.html`](scripts/dash.html) | 그래프 대시보드 UI - 자기완결 단일 HTML(외부 자산 없음), 중력으로 모이는 원형 노드 클러스터(워커 = 전자), `/state.json` 을 1초마다 폴링 |
+| [`scripts/swarm-dash.sh`](scripts/swarm-dash.sh) · [`swarm-dash.html`](scripts/swarm-dash.html) | 스웜 대시보드 - `plan`(계획 조각) / `refresh`(1.5초마다 `team.sh ls` → 워커 상태를 조각으로, 끝나면 `done` + 스냅샷) / 스웜 전용 UI(메인에서 뻗는 가로 막대 = 실행 시간, 끝나면 메인으로 합쳐짐) |
 | [`scripts/json.sh`](scripts/json.sh) + [`json.awk`](scripts/json.awk) | 공용 JSON 라이브러리(POSIX awk, python·jq 불필요). 계약은 아래 |
-| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.sh`](scripts/selftest_unit.sh) · [`selftest_swarm.sh`](scripts/selftest_swarm.sh) · [`selftest_fake_opencode.sh`](scripts/selftest_fake_opencode.sh) · [`selftest_dash.sh`](scripts/selftest_dash.sh) | 회귀 - 기본 470검사(모델 호출 0, 약 50초, python 없이, 세션 밖에서도: 세션 의존 검사는 SKIP)
+| [`scripts/selftest.sh`](scripts/selftest.sh) · [`selftest_unit.sh`](scripts/selftest_unit.sh) · [`selftest_swarm.sh`](scripts/selftest_swarm.sh) · [`selftest_fake_opencode.sh`](scripts/selftest_fake_opencode.sh) · [`selftest_dash.sh`](scripts/selftest_dash.sh) · [`selftest_swarm_dash.sh`](scripts/selftest_swarm_dash.sh) | 회귀 - 기본 560검사(모델 호출 0, 약 2분, python·curl 없이, 세션 밖에서도: 세션 의존 검사는 SKIP)
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 실측·비용 |
 | [`model.config.example`](model.config.example) | 모델 설정 템플릿 - 복사해 `model.config` 로 쓴다 (유일한 모델 지정 지점). 키 설명은 아래 |
 
@@ -190,7 +196,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 **검증** - OpenCode 를 올린 뒤 동작이 이상하면:
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 470개, 약 90초 (세션 없는 환경에서도: 세션 의존 검사는 SKIP)
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본: 모델 호출 0 검사 560개, 약 2분 (세션 없는 환경에서도: 세션 의존 검사는 SKIP)
 bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 검사 포함, 기본 모델은 model.config 의 SELFTEST_MODEL
 SELFTEST_MODEL=provider/model bash scripts/selftest.sh --full    # 모델 지정. exit 2 = 모델 사용 한도 소진(회귀 실패가 아님)
 bash scripts/selftest.sh --keep                                  # 검사용 세션·임시 파일을 지우지 않고 남긴다

@@ -255,6 +255,17 @@ else
     check "snapshot: 삽입 totals.calls = dash-state" "$(printf '%s' "$direct" | jget .totals.calls 2>/dev/null)" "$(printf '%s' "$embedded" | jget .totals.calls 2>/dev/null)"
   fi
   has "snapshot: HTML 나머지 보존" "snap-body" "$content"
+  if [ -f "$S/swarm-dash.html" ]; then
+    cp -f "$S/swarm-dash.html" "$SH/swarm-dash.html"
+    bash "$DASH" snapshot "$SN" --ui swarm-dash.html >/dev/null 2>&1
+    swc="$(tr -d '\r' < "$SN/dashboard.html" 2>/dev/null)"
+    has "snapshot(swarm UI): JS 안의 __STATE__ sentinel 은 그대로(자리표시자 1곳만 치환)" 't === "__STATE__"' "$swc"
+    check "snapshot(swarm UI): 줄 수 보존(개행 붕괴 없음)" "$(wc -l < "$S/swarm-dash.html" | tr -d ' ')" "$(printf '%s\n' "$swc" | wc -l | tr -d ' ')"
+    if command -v node >/dev/null 2>&1; then
+      awk '/<script>/{ f = 1; next } /<\/script>/{ f = 0 } f' "$SN/dashboard.html" > "$W/main.js"
+      node --check "$W/main.js" >/dev/null 2>&1 && ok "snapshot(swarm UI): 주입 뒤 JS 가 파싱됨(node --check)" || bad "snapshot(swarm UI): 주입 뒤 JS 가 파싱됨(node --check)" "$(node --check "$W/main.js" 2>&1 | grep -v '^$' | head -c 160)"
+    else skip "snapshot(swarm UI): 주입 뒤 JS 파싱" "node 없음"; fi
+  fi
 fi
 
 echo "== 대시보드: graph.sh plan 은 --dash 와 무관 (모델 호출 없음) =="

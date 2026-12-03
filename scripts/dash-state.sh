@@ -44,13 +44,14 @@ in_items() {
 }
 PLAN_AWK='
 BEGIN {
-    run = sval(jc1(ROOT, "run"), ""); spec = sval(jc1(ROOT, "spec"), ""); started = sval(jc1(ROOT, "started"), "0")
+    run = sval(jc1(ROOT, "run"), ""); spec = sval(jc1(ROOT, "spec"), ""); started = sval(jc1(ROOT, "started"), "0"); mode = sval(jc1(ROOT, "mode"), "")
     ns = jc1(ROOT, "nodes"); n = (ns >= 0 && NT[ns] == "array") ? NN[ns] : 0
-    printf "%s\t%s\t%s\t%d\n", run, spec, started, n
+    us = "\037"
+    printf "%s%s%s%s%s%s%d%s%s\n", run, us, spec, us, started, us, n, us, mode
     for (i = 1; i <= n; i++) {
         nd = NC[ns, i]; ins = ""; ii = jc1(nd, "inputs")
         if (ii >= 0 && NT[ii] == "array") for (j = 1; j <= NN[ii]; j++) ins = ins (j > 1 ? "," : "") sval(NC[ii, j], "")
-        printf "%s\t%s\t%s\t%s\t%d\n", sval(jc1(nd, "id"), ""), sval(jc1(nd, "op"), ""), sval(jc1(nd, "label"), ""), ins, sval(jc1(nd, "items"), "0") + 0
+        printf "%s%s%s%s%s%s%s%s%d\n", sval(jc1(nd, "id"), ""), us, sval(jc1(nd, "op"), ""), us, sval(jc1(nd, "label"), ""), us, ins, us, sval(jc1(nd, "items"), "0") + 0
     }
 }'
 
@@ -66,10 +67,10 @@ PLAN_DUMP="$(jrun "$PLAN_AWK" < "$P" 2>/dev/null)" || waiting
 [ -n "$PLAN_DUMP" ] || waiting
 PLAN_HDR="${PLAN_DUMP%%$'\n'*}"
 PLAN_ROWS="${PLAN_DUMP#*$'\n'}"
-R_RUN="${PLAN_HDR%%$'\t'*}"
-R_SPEC="$(printf '%s' "$PLAN_HDR" | cut -f2)"
-R_START="$(int0 "$(printf '%s' "$PLAN_HDR" | cut -f3)")"
-NN="$(int0 "$(printf '%s' "$PLAN_HDR" | cut -f4)")"
+US=$'\x1f'
+IFS="$US" read -r R_RUN R_SPEC R_START NN R_MODE <<< "$PLAN_HDR"
+R_START="$(int0 "$R_START")"
+NN="$(int0 "$NN")"
 ELAPSED=0
 if [ "$R_START" -gt 0 ] && [ "$NOW" -ge "$R_START" ]; then ELAPSED=$((NOW - R_START)); fi
 if [ "$NN" -eq 0 ]; then waiting; fi
@@ -79,7 +80,7 @@ trap 'rm -f "$TMPF" "$TMPF.w" "$TMPF.n"' EXIT
 : > "$TMPF.w"
 : > "$TMPF.n"
 
-declare -A F_ST=() F_MS=() F_TOK=() F_SID=() F_MODEL=() F_TOTAL=()
+declare -A F_ST=() F_MS=() F_TOK=() F_SID=() F_MODEL=() F_TOTAL=() F_TITLE=() F_T0=()
 F_SKIP=""
 if [ -d "$W/w" ]; then
   while IFS=$'\t' read -r fid fk fext fval; do
@@ -92,6 +93,8 @@ if [ -d "$W/w" ]; then
       *.tok) F_TOK["$fid.$fk"]="$fval" ;;
       *.sid) F_SID["$fid.$fk"]="$fval" ;;
       *.model) F_MODEL["$fid.$fk"]="$fval" ;;
+      *.title) F_TITLE["$fid.$fk"]="$fval" ;;
+      *.t0) F_T0["$fid.$fk"]="$fval" ;;
     esac
   done < <(cd "$W/w" 2>/dev/null && ls -1 | LC_ALL=C awk '
     { n = split($0, p, "."); if (n < 2) next; id = p[1]; k = p[2]; ext = (n >= 3) ? p[3] : p[2]; line = ""
@@ -105,7 +108,7 @@ in_items() { local n; n="$(dir_file_count "$W/items/$1")"; if [ "$n" -eq 0 ]; th
 
 T_CALLS=0; T_TOK=0; T_FAIL=0; T_SLOT=0; T_RUN=0
 f=0
-while IFS=$'\t' read -r NID NOP NLAB NINS_RAW NIT_RAW; do
+while IFS="$US" read -r NID NOP NLAB NINS_RAW NIT_RAW; do
   [ -n "$NID" ] || { f=$((f + 1)); continue; }
   NINS=""
   if [ -n "$NINS_RAW" ]; then NINS="\"${NINS_RAW//,/\",\"}\""; fi
@@ -117,12 +120,13 @@ while IFS=$'\t' read -r NID NOP NLAB NINS_RAW NIT_RAW; do
       if [ "$NIT" -gt 0 ]; then NS=done; else NS=pending; fi
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NID" "$NOP" "$NLAB" "$INS" "$NIT" "$NS" >> "$TMPF.n"
       f=$((f + 1)); continue ;;
-    map|reduce)
+    map|reduce|swarm)
       OBS=0
       g=1
       while [ -n "${F_ST[$NID.$g]:-}" ] || [ -n "${F_SID[$NID.$g]:-}" ] || [ -n "${F_MODEL[$NID.$g]:-}" ]; do OBS=$((OBS + 1)); g=$((g + 1)); done
       SLOT="$(int0 "${F_TOTAL[$NID]:-}")"
-      if [ "$SLOT" -eq 0 ]; then
+      if [ "$NOP" = swarm ]; then SLOT="$(int0 "$NIT_RAW")"
+      elif [ "$SLOT" -eq 0 ]; then
         ni=0
         if [ -n "$NINS_RAW" ]; then
           IFS=, read -r -a cins <<< "$NINS_RAW"
@@ -139,13 +143,15 @@ while IFS=$'\t' read -r NID NOP NLAB NINS_RAW NIT_RAW; do
         if [ -n "$ks" ]; then
           NW=$((NW + 1))
           km="${F_MS[$NID.$k]:-}"; kt="${F_TOK[$NID.$k]:-}"; kid="${F_SID[$NID.$k]:-}"; kmd="${F_MODEL[$NID.$k]:-}"
+          ktl="${F_TITLE[$NID.$k]:-}"; kt0="$(int0 "${F_T0[$NID.$k]:-}")"
           case "$ks" in
             done) ND=$((ND + 1)); NC=$((NC + $(int0 "$kt"))) ;;
             running) NR=$((NR + 1)) ;;
             failed) NX=$((NX + 1)) ;;
+            pending) ;;
             *) ks=running; NR=$((NR + 1)) ;;
           esac
-          printf '%d\t%s\t%s\t%s\t%s\n' "$k" "$kid" "$ks" "$km" "$kmd" >> "$TMPF.w"
+          printf '%d\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$kid" "$ks" "$km" "$kmd" "$ktl" "$kt0" >> "$TMPF.w"
         fi
         k=$((k + 1))
       done
@@ -165,9 +171,12 @@ done <<< "$PLAN_ROWS"
 DONE_L="$(rd "$W/done")"
 DONE_ST="$(printf '%s' "$DONE_L" | cut -f1)"
 case "$DONE_ST" in done|failed|running) RUNS="$DONE_ST";; *) RUNS=running;; esac
+R_DUR="$(printf '%s' "$DONE_L" | cut -f5 | tr -dc '0-9')"
+case "$R_DUR" in ''|*[!0-9]*) R_DUR=0;; esac
+if [ "$R_DUR" -gt 0 ]; then ELAPSED="$R_DUR"; fi
 
 STATE="$(awk -F'\t' \
-  -v run="$R_RUN" -v spec="$R_SPEC" -v st="$RUNS" -v started="$R_START" -v now="$NOW" -v el="$ELAPSED" \
+  -v run="$R_RUN" -v spec="$R_SPEC" -v st="$RUNS" -v started="$R_START" -v now="$NOW" -v el="$ELAPSED" -v mode="$R_MODE" \
   -v calls="$T_CALLS" -v tokens="$T_TOK" -v failed="$T_FAIL" -v running="$T_RUN" \
   -v nodes="$TMPF.n" -v wrk="$TMPF.w" \
   -v slots="$T_SLOT" '
@@ -198,15 +207,17 @@ BEGIN {
     znid = zf[1]; znop = zf[2]; znlab = zf[3]; znins = zf[4]; znit = zf[5]; znst = zf[6]
     zins = "[" znins "]"
     zwstr = ""; znwk = 0; zND_W = 0; zNP_W = 0
-    if (znop == "map" || znop == "reduce") {
+    if (znop == "map" || znop == "reduce" || znop == "swarm") {
       zni2 = znit + 0
       while (znwk < zni2 && zwi < zwc) {
         zwi++
         split(ZW[zwi], zw, "\t")
-        zkk = zw[1]; zsid = zw[2]; zwst = zw[3]; zwms = zw[4]; zwmd = zw[5]
+        zkk = zw[1]; zsid = zw[2]; zwst = zw[3]; zwms = zw[4]; zwmd = zw[5]; zwtl = zw[6]; zwt0 = zw[7]
         zs = "{\"k\": " zkk ", \"session\": \"" jesc(zsid) "\", \"status\": \"" jesc(zwst) "\""
         if (zwms != "" && zwms + 0 == zwms) zs = zs ", \"ms\": " (zwms + 0)
         if (zwmd != "") zs = zs ", \"model\": \"" jesc(zwmd) "\""
+        if (zwtl != "") zs = zs ", \"title\": \"" jesc(zwtl) "\""
+        if (zwt0 != "" && zwt0 + 0 > 0) zs = zs ", \"t0\": " (zwt0 + 0)
         zs = zs "}"
         if (znwk == 0) zwstr = zs; else zwstr = zwstr ", " zs
         if (zwst == "done") zND_W++
@@ -219,6 +230,7 @@ BEGIN {
     out = out "{\"id\": \"" jesc(znid) "\", \"op\": \"" jesc(znop) "\", \"label\": \"" jesc(znlab) "\", \"inputs\": " zins ", \"items\": " (znit + 0) ", \"status\": \"" jesc(znst) "\", \"workers\": [" zwstr "]}"
   }
   printf "{\"run\": \"%s\", \"spec\": \"%s\", \"status\": \"%s\", \"started\": %d, \"updated\": %d, \"elapsed_s\": %d, ", jesc(run), jesc(spec), jesc(st), started, now, el
+  if (mode != "") printf "\"mode\": \"%s\", ", jesc(mode)
   printf "\"nodes\": [%s], ", out
   zpending = slots - calls - running - failed
   if (zpending < 0) zpending = 0

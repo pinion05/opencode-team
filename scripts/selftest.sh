@@ -167,6 +167,12 @@ printf '%s\n' "$dash_out" | grep -vE '^== |^----'
 PASS=$((PASS + $(printf '%s\n' "$dash_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$dash_out" | grep -c '^FAIL'))); SKIP=$((SKIP + $(printf '%s\n' "$dash_out" | grep -c '^SKIP')))
 case "$dash_out" in *"---- pass="*" fail="*) ;; *) bad "selftest_dash: 마지막 줄(---- pass= fail= skip=)" "없음";; esac
 
+echo "== 스웜 대시보드 (swarm-dash · spawn --dash, 모델 호출 없음) =="
+swd_out="$(bash "$(dirname "$0")/selftest_swarm_dash.sh")"
+printf '%s\n' "$swd_out" | grep -vE '^== |^----'
+PASS=$((PASS + $(printf '%s\n' "$swd_out" | grep -c '^PASS'))); FAIL=$((FAIL + $(printf '%s\n' "$swd_out" | grep -c '^FAIL'))); SKIP=$((SKIP + $(printf '%s\n' "$swd_out" | grep -c '^SKIP')))
+case "$swd_out" in *"---- pass="*" fail="*) ;; *) bad "selftest_swarm_dash: 마지막 줄(---- pass= fail= skip=)" "없음";; esac
+
 if [ "$FULL" = 1 ]; then
 echo "== 응답 =="
 has "say: 정상 응답" "ALIVE_OK" "$("$T" say "$A" 'Reply with exactly: ALIVE_OK' --timeout 150)"

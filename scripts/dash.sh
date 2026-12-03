@@ -3,16 +3,19 @@ usage() {
   cat <<'EOF'
   graph 그래프 대시보드 로컬 HTTP 서버 (bash + nc)
 usage:
-  dash.sh serve <work_dir> [--port N] [--linger S]    상태 서버 띄우고 백그라운드 서빙. stdout 마지막 줄: DASH http://localhost:PORT/
+  dash.sh serve <work_dir> [--port N] [--linger S] [--ui 파일]    상태 서버 띄우고 백그라운드 서빙(기본 UI dash.html, 스웜은 swarm-dash.html). stdout 마지막 줄: DASH http://localhost:PORT/
   dash.sh snapshot <work_dir>                         dash.html 의 __STATE__ 자리에 현재 상태 JSON 을 넣어 <work_dir>/dashboard.html 저장
   dash.sh stop <work_dir>                             dash.pid 프로세스 종료 (dash.pid·dash.url 삭제)
 serve: 요청마다 같은 디렉터리의 dash-state.sh state <work_dir> 로 JSON 조립.
-  GET /           → dash.html(같은 디렉터리) 그대로 (__STATE__ 은 현재 상태 JSON 으로 치환). 없으면 503
+  GET /           → dash.html(같은 디렉터리) 그대로. 없으면 503
   GET /state.json → 상태 JSON + Cache-Control: no-store
   그 외           → 404
   포트 점유 시 +1 씩 최대 20개 시도. 종료: <work_dir>/done 생긴 뒤 linger 초(기본 600),
   graph.pid 프로세스가 죽고 done 이 없으면 그때부터 linger. 최대 수명 12h.
+  요청 줄은 무기한 기다린다(idle 재활용 없음). 연결된 뒤 3초간 데이터가 없으면 nc -w 로 nc 가 끝나고(FIFO EOF) 리스너를 다시 띄운다.
+  응답을 보낸 뒤에는 요청 FIFO 를 계속 읽는 채로 nc 가 스스로 끝나기를 최대 1.5초 기다린다 — 핸들러가 먼저 반환하면 nc 가 POLLERR 로 죽어 응답이 잘린다.
   SIGTERM/SIGINT 시 dash.pid 삭제하고 종료. nc 없으면 exit 3.
+  swarm 모드(plan.json 의 mode=swarm)의 stop 은 대시보드 서버와 함께 갱신기(swarm-dash.sh refresh)도 끈다.
 EOF
   exit 1
 }
@@ -71,69 +74,73 @@ send_response() {
 
 read_request() {
   local line="" hdr
-  if IFS= read -r -t 10 line 2>/dev/null; then
-    while IFS= read -r -t 2 hdr 2>/dev/null; do
-      hdr="${hdr%$'\r'}"
-      [ -z "$hdr" ] && break
-    done
-  fi
+  IFS= read -r line 2>/dev/null
+  while IFS= read -r -t 2 hdr 2>/dev/null; do
+    hdr="${hdr%$'\r'}"
+    [ -z "$hdr" ] && break
+  done
   printf '%s' "$line" | tr -d '\000\r'
 }
 
 serve_client() {
-  local w="$1" line path body st
+  local w="$1" line path body st i=0
   line="$(read_request)"
+  [ -n "$line" ] || return 0
+  SERVED=1
   path=""
   case "$line" in
     GET\ *HTTP/1.?) path="${line#GET }"; path="${path%% HTTP*}"; path="${path%%\?*}";;
-    *) send_response 400 "Bad Request" "text/plain; charset=utf-8" "" "bad request"; return;;
+    *) send_response 400 "Bad Request" "text/plain; charset=utf-8" "" "bad request"; path="";;
   esac
   case "$path" in
     /|/index.html)
-      if [ -f "$SELF_DIR/dash.html" ]; then
-        body="$(cat "$SELF_DIR/dash.html" 2>/dev/null; printf x)"
+      if [ -f "$SELF_DIR/$UI_FILE" ]; then
+        body="$(cat "$SELF_DIR/$UI_FILE" 2>/dev/null; printf x)"
         body="${body%x}"
         send_response 200 "OK" "text/html; charset=utf-8" "Cache-Control: no-store\r\n" "$body"
       else
         send_response 503 "Service Unavailable" "text/plain; charset=utf-8" "" "dashboard UI not ready: dash.html missing next to dash.sh"
       fi
-      return 0
       ;;
     /state.json)
       st="$(build_state "$w")"
       [ -n "$st" ] || st="$EMPTY_STATE"
       send_response 200 "OK" "application/json" "Cache-Control: no-store\r\n" "$st$LF"
-      return 0
       ;;
-    *)
-      send_response 404 "Not Found" "text/plain; charset=utf-8" "" "not found"
-      ;;
+    /) ;;
+    *) send_response 404 "Not Found" "text/plain; charset=utf-8" "" "not found" ;;
   esac
+  exec 1>&- 4>&-
+  while kill -0 "$ncpid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.005; i=$((i + 1)); done
+  return 0
 }
 
 serve_loop() {
   local w="$1" port="$2" ncpid=0
-  trap 'kill "$ncpid" 2>/dev/null; rm -rf "$FIFO_DIR"; rm -f "$w/dash.pid" "$w/dash.url"; exit 0' TERM INT
-  mkfifo "$FIFO_DIR/req" "$FIFO_DIR/resp" 2>/dev/null
+  trap '[ "$(head -n 1 "$w/dash.pid" 2>/dev/null | tr -dc "0-9")" = "$BASHPID" ] && rm -f "$w/dash.pid" "$w/dash.url"; kill "$ncpid" 2>/dev/null; rm -rf "$FIFO_DIR"; exit 0' TERM INT
   while :; do
+    rm -f "$FIFO_DIR/req" "$FIFO_DIR/resp"
+    mkfifo "$FIFO_DIR/req" "$FIFO_DIR/resp" 2>/dev/null
     exec 4<>"$FIFO_DIR/resp"
     case "$NC_KIND" in
-      openbsd)     nc -l 127.0.0.1 "$port" -w 20 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null & ;;
-      traditional) nc -l -p "$port" -w 20 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null & ;;
-      busybox)     nc -l -p "$port" -w 20 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null & ;;
+      openbsd)     nc $NC_EOF -l 127.0.0.1 "$port" -w 3 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 4>&- 2>/dev/null & ;;
+      traditional) nc -l -p "$port" -w 3 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 4>&- 2>/dev/null & ;;
+      busybox)     nc -l -p "$port" -w 3 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 4>&- 2>/dev/null & ;;
     esac
     ncpid=$!
+    SERVED=0
     serve_client "$w" < "$FIFO_DIR/req" >&4 2>/dev/null
     exec 4>&-
     kill "$ncpid" 2>/dev/null
     wait "$ncpid" 2>/dev/null || true
+    [ "$SERVED" = 1 ] || sleep 0.1
     ncpid=0
   done
   return 0
 }
 
 serve_cleanup() {
-  rm -f "$W/dash.pid" "$W/dash.url"
+  if [ "$(head -n 1 "$W/dash.pid" 2>/dev/null | tr -dc '0-9')" = "${SERVE_PID:-}" ]; then rm -f "$W/dash.pid" "$W/dash.url"; fi
 }
 
 on_term_parent() {
@@ -178,12 +185,13 @@ esac
 [ $# -ge 1 ] || usage_err "work_dir 필요"
 W="${1%/}"; shift
 PORT=0; LINGER=0
-[ "$CMD" = serve ] && { PORT=4787; LINGER=600; }
+[ "$CMD" = serve ] && { PORT=4787; LINGER=600; UI_FILE="dash.html"; }
 pre=(); for a in "$@"; do case "$a" in --*=*) pre+=("${a%%=*}" "${a#*=}");; *) pre+=("$a");; esac; done; set -- "${pre[@]}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) need "${2:-}" "--port"; is_uint "$2" || usage_err "--port 는 정수"; PORT="$2"; shift 2 ;;
     --linger) need "${2:-}" "--linger"; is_uint "$2" || usage_err "--linger 는 정수 초"; LINGER="$2"; shift 2 ;;
+    --ui) need "${2:-}" "--ui"; UI_FILE="$(basename "$2")"; shift 2 ;;
     --) shift; break ;;
     -*) usage_err "unknown flag $1" ;;
     *) usage_err "알 수 없는 인자: $1" ;;
@@ -193,14 +201,18 @@ done
 
 case "$CMD" in
 snapshot)
-  [ -f "$SELF_DIR/dash.html" ] || { err "dash.html 이 없음: $SELF_DIR/dash.html"; exit 4; }
+  [ -f "$SELF_DIR/${UI_FILE:-dash.html}" ] || { err "UI 파일이 없음: $SELF_DIR/${UI_FILE:-dash.html}"; exit 4; }
   ST="$(build_state "$W")"
   [ -n "$ST" ] || ST="$EMPTY_STATE"
-  ST_ENV=1 ENVIRON_ST="$ST" awk '{ n = split($0, P, "__STATE__"); printf "%s", P[1]; for (i = 2; i <= n; i++) printf "%s%s", st, P[i] }' st="$ST" \
-    < "$SELF_DIR/dash.html" > "$W/dashboard.html"
+  ST_ENV=1 ENVIRON_ST="$ST" awk '{ st = ENVIRON["ENVIRON_ST"]; n = split($0, P, "__STATE__"); printf "%s", P[1]; for (i = 2; i <= n; i++) { if (!repl) { repl = 1; printf "%s", st } else printf "__STATE__"; printf "%s", P[i] } printf "\n" }' \
+    < "$SELF_DIR/${UI_FILE:-dash.html}" > "$W/dashboard.html"
   printf '%s\n' "$W/dashboard.html"
   ;;
 stop)
+  if [ -f "$W/plan.json" ] && grep -q '"mode": *"swarm"' "$W/plan.json" 2>/dev/null; then
+    GP="$(head -n 1 "$W/graph.pid" 2>/dev/null | tr -dc '0-9')"
+    if [ -n "$GP" ] && grep -qa "swarm-dash.sh" "/proc/$GP/cmdline" 2>/dev/null; then kill "$GP" 2>/dev/null || true; fi
+  fi
   if [ ! -f "$W/dash.pid" ]; then
     err "dash.pid 없음: $W"
     exit 0
@@ -222,6 +234,8 @@ serve)
   NC_KIND=""
   detect_nc_kind
   [ -n "$NC_KIND" ] || { err "nc 종류(OpenBSD/traditional/busybox)를 감지하지 못했습니다"; exit 3; }
+  NC_EOF=""
+  if [ "$NC_KIND" = openbsd ] && nc -h 2>&1 | grep -q -- "-N"; then NC_EOF="-N"; fi
   LF=$'\n'
   is_uint "$PORT" || PORT=4787
   is_uint "$LINGER" || LINGER=600
@@ -261,7 +275,10 @@ serve)
   printf 'DASH http://localhost:%s/\n' "$PORT"
   exec >/dev/null 2>&1
   wait_finish "$W" "$LINGER" "$SERVE_PID" "$(date +%s)"
-  kill "$SERVE_PID" 2>/dev/null
+  kill -- "-$SERVE_PID" 2>/dev/null || kill "$SERVE_PID" 2>/dev/null
+  i=0
+  while kill -0 "$SERVE_PID" 2>/dev/null && [ "$i" -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+  kill -9 -- "-$SERVE_PID" 2>/dev/null
   wait "$SERVE_PID" 2>/dev/null
   rm -rf "$FIFO_DIR"
   serve_cleanup
