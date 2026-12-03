@@ -93,7 +93,7 @@ serve_client() {
       if [ -f "$SELF_DIR/dash.html" ]; then
         body="$(cat "$SELF_DIR/dash.html" 2>/dev/null; printf x)"
         body="${body%x}"
-        send_response 200 "OK" "text/html; charset=utf-8" "" "$body"
+        send_response 200 "OK" "text/html; charset=utf-8" "Cache-Control: no-store\r\n" "$body"
       else
         send_response 503 "Service Unavailable" "text/plain; charset=utf-8" "" "dashboard UI not ready: dash.html missing next to dash.sh"
       fi
