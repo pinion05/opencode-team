@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1 — 2026-12-04
+
+- README 에 그래프·스웜 대시보드 스크린샷 추가(`assets/dash-graph.png`·`assets/dash-swarm.png`, 라이브 서버 모드로 캡처).
+  문서만.
+
 ## 2.2.0 — 2026-12-03
 
 - **스웜 대시보드: `swarm.sh spawn … --dash`** — 스웜 전용 화면(`swarm-dash.html`). 왼쪽 메인 에이전트(핵)에서 워커마다 가로 막대가
