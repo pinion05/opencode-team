@@ -42,6 +42,18 @@ in_items() {
   if [ "$n" -eq 0 ] && [ -d "$W/out/$1" ]; then for f in "$W/out/$1"/*.txt; do if [ -f "$f" ]; then n=$((n + 1)); fi; done; fi
   printf '%s' "$n"
 }
+PLAN_AWK='
+BEGIN {
+    run = sval(jc1(ROOT, "run"), ""); spec = sval(jc1(ROOT, "spec"), ""); started = sval(jc1(ROOT, "started"), "0")
+    ns = jc1(ROOT, "nodes"); n = (ns >= 0 && NT[ns] == "array") ? NN[ns] : 0
+    printf "%s\t%s\t%s\t%d\n", run, spec, started, n
+    for (i = 1; i <= n; i++) {
+        nd = NC[ns, i]; ins = ""; ii = jc1(nd, "inputs")
+        if (ii >= 0 && NT[ii] == "array") for (j = 1; j <= NN[ii]; j++) ins = ins (j > 1 ? "," : "") sval(NC[ii, j], "")
+        printf "%s\t%s\t%s\t%s\t%d\n", sval(jc1(nd, "id"), ""), sval(jc1(nd, "op"), ""), sval(jc1(nd, "label"), ""), ins, sval(jc1(nd, "items"), "0") + 0
+    }
+}'
+
 waiting() {
   printf '{"run":"","spec":"","status":"waiting","started":0,"updated":%d,"elapsed_s":0,"nodes":[],"totals":{"calls":0,"tokens":0,"failed":0,"done":0,"running":0,"pending":0}}\n' "$(date +%s)"
   exit 0
@@ -50,70 +62,83 @@ waiting() {
 NOW="$(date +%s)"
 if [ ! -f "$W/plan.json" ]; then waiting; fi
 P="$W/plan.json"
-if ! jget '.nodes[].id' < "$P" >/dev/null 2>&1 && ! jget '.nodes' < "$P" >/dev/null 2>&1; then waiting; fi
-R_RUN="$(jget '.run' < "$P" 2>/dev/null)" || R_RUN=""
-R_SPEC="$(jget '.spec' < "$P" 2>/dev/null)" || R_SPEC=""
-R_START="$(int0 "$(jget '.started' < "$P" 2>/dev/null || true)")"
+PLAN_DUMP="$(jrun "$PLAN_AWK" < "$P" 2>/dev/null)" || waiting
+[ -n "$PLAN_DUMP" ] || waiting
+PLAN_HDR="${PLAN_DUMP%%$'\n'*}"
+PLAN_ROWS="${PLAN_DUMP#*$'\n'}"
+R_RUN="${PLAN_HDR%%$'\t'*}"
+R_SPEC="$(printf '%s' "$PLAN_HDR" | cut -f2)"
+R_START="$(int0 "$(printf '%s' "$PLAN_HDR" | cut -f3)")"
+NN="$(int0 "$(printf '%s' "$PLAN_HDR" | cut -f4)")"
 ELAPSED=0
 if [ "$R_START" -gt 0 ] && [ "$NOW" -ge "$R_START" ]; then ELAPSED=$((NOW - R_START)); fi
-NN="$(jcount '.nodes' < "$P" 2>/dev/null)" || NN=0
-NN="$(int0 "$NN")"
+if [ "$NN" -eq 0 ]; then waiting; fi
 
 TMPF="$(mktemp "${TMPDIR:-/tmp}/dash-state.XXXXXX")" || exit 1
 trap 'rm -f "$TMPF" "$TMPF.w" "$TMPF.n"' EXIT
 : > "$TMPF.w"
 : > "$TMPF.n"
 
+declare -A F_ST=() F_MS=() F_TOK=() F_SID=() F_MODEL=() F_TOTAL=()
+F_SKIP=""
+if [ -d "$W/w" ]; then
+  while IFS=$'\t' read -r fid fk fext fval; do
+    [ -n "$fid" ] || continue
+    case "$fk.$fext" in
+      *.total) F_TOTAL["$fid"]="$fval" ;;
+      *.skip) F_SKIP="$F_SKIP $fid" ;;
+      *.st) F_ST["$fid.$fk"]="$fval" ;;
+      *.ms) F_MS["$fid.$fk"]="$fval" ;;
+      *.tok) F_TOK["$fid.$fk"]="$fval" ;;
+      *.sid) F_SID["$fid.$fk"]="$fval" ;;
+      *.model) F_MODEL["$fid.$fk"]="$fval" ;;
+    esac
+  done < <(cd "$W/w" 2>/dev/null && ls -1 | LC_ALL=C awk '
+    { n = split($0, p, "."); if (n < 2) next; id = p[1]; k = p[2]; ext = (n >= 3) ? p[3] : p[2]; line = ""
+      if ((getline line < $0) > 0) close($0)
+      sub(/\r$/, "", line); printf "%s\t%s\t%s\t%s\n", id, k, ext, line }')
+fi
+[ -n "$F_SKIP" ] || F_SKIP=" "
+
+dir_file_count() { local d="$1" n=0; if [ -d "$d" ]; then n="$(find "$d" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d '[:space:]')"; fi; printf '%s' "${n:-0}"; }
+in_items() { local n; n="$(dir_file_count "$W/items/$1")"; if [ "$n" -eq 0 ]; then n="$(dir_file_count "$W/out/$1")"; fi; printf '%s' "$n"; }
+
 T_CALLS=0; T_TOK=0; T_FAIL=0; T_SLOT=0; T_RUN=0
 f=0
-while [ "$f" -lt "$NN" ]; do
-  NID="$(jget ".nodes[$f].id" < "$P" 2>/dev/null)" || NID=""
-  if [ -z "$NID" ]; then f=$((f + 1)); continue; fi
-  NOP="$(jget ".nodes[$f].op" < "$P" 2>/dev/null)" || NOP=""
-  NLAB="$(jget ".nodes[$f].label" < "$P" 2>/dev/null)" || NLAB=""
-  NIT="$(jget ".nodes[$f].items" < "$P" 2>/dev/null)" || NIT=""
-  NIT="$(int0 "$NIT")"
-  k=0; INS=""; NW=0; ND=0; NR=0; NX=0; NC=0; NS=pending; SLOT=0; OBS=0
-  while :; do
-    v="$(jget ".nodes[$f].inputs[$k]" < "$P" 2>/dev/null)" || v=""
-    if [ -z "$v" ]; then break; fi
-    if [ "$k" -eq 0 ]; then INS="\"$v\""; else INS="$INS,\"$v\""; fi
-    k=$((k + 1))
-  done
-
+while IFS=$'\t' read -r NID NOP NLAB NINS_RAW NIT_RAW; do
+  [ -n "$NID" ] || { f=$((f + 1)); continue; }
+  NINS=""
+  if [ -n "$NINS_RAW" ]; then NINS="\"${NINS_RAW//,/\",\"}\""; fi
+  INS="$NINS"
+  NW=0; ND=0; NR=0; NX=0; NC=0; NI=0; NS=pending
   case "$NOP" in
     split|lines|file)
-      NIT="$(items_c "$NID")"
+      NIT="$(dir_file_count "$W/items/$NID")"
       if [ "$NIT" -gt 0 ]; then NS=done; else NS=pending; fi
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NID" "$NOP" "$NLAB" "$INS" "$NIT" "$NS" >> "$TMPF.n"
       f=$((f + 1)); continue ;;
     map|reduce)
       OBS=0
-      g=0
-      while :; do
-        if [ -f "$W/w/$NID.$((g + 1)).st" ] || [ -f "$W/w/$NID.$((g + 1)).sid" ]; then OBS=$((OBS + 1)); g=$((g + 1)); continue; fi
-        break
-      done
-      SLOT="$(rd "$W/w/$NID.total")"
-      SLOT="$(int0 "$SLOT")"
+      g=1
+      while [ -n "${F_ST[$NID.$g]:-}" ] || [ -n "${F_SID[$NID.$g]:-}" ] || [ -n "${F_MODEL[$NID.$g]:-}" ]; do OBS=$((OBS + 1)); g=$((g + 1)); done
+      SLOT="$(int0 "${F_TOTAL[$NID]:-}")"
       if [ "$SLOT" -eq 0 ]; then
         ni=0
-        IFS=, read -r -a cins <<< "$INS"
-        for c in ${cins[@]+"${cins[@]}"}; do
-          c="${c%\"}"; c="${c#\"}"
-          ni=$((ni + $(in_items "$c")))
-        done
+        if [ -n "$NINS_RAW" ]; then
+          IFS=, read -r -a cins <<< "$NINS_RAW"
+          for c in ${cins[@]+"${cins[@]}"}; do ni=$((ni + $(in_items "$c"))); done
+        fi
         if [ "$NOP" = reduce ]; then SLOT="1"; else SLOT="$ni"; fi
       fi
       NI="$SLOT"
       if [ "$OBS" -gt "$NI" ]; then NI="$OBS"; fi
       k=1
       while [ "$k" -le "$NI" ]; do
-        ks="$(rd "$W/w/$NID.$k.st")"
-        if [ -z "$ks" ]; then if [ -f "$W/w/$NID.$k.sid" ] || [ -f "$W/w/$NID.$k.model" ]; then ks=running; fi; fi
+        ks="${F_ST[$NID.$k]:-}"
+        if [ -z "$ks" ]; then if [ -n "${F_SID[$NID.$k]:-}" ] || [ -n "${F_MODEL[$NID.$k]:-}" ]; then ks=running; fi; fi
         if [ -n "$ks" ]; then
           NW=$((NW + 1))
-          km="$(rd "$W/w/$NID.$k.ms")"; kt="$(rd "$W/w/$NID.$k.tok")"; kid="$(rd "$W/w/$NID.$k.sid")"; kmd="$(rd "$W/w/$NID.$k.model")"
+          km="${F_MS[$NID.$k]:-}"; kt="${F_TOK[$NID.$k]:-}"; kid="${F_SID[$NID.$k]:-}"; kmd="${F_MODEL[$NID.$k]:-}"
           case "$ks" in
             done) ND=$((ND + 1)); NC=$((NC + $(int0 "$kt"))) ;;
             running) NR=$((NR + 1)) ;;
@@ -124,25 +149,22 @@ while [ "$f" -lt "$NN" ]; do
         fi
         k=$((k + 1))
       done
-      if [ -f "$W/w/$NID.skip" ]; then NS=skipped
+      if [[ " $F_SKIP " == *" $NID "* ]]; then NS=skipped
       elif [ "$NI" -eq 0 ]; then NS=pending
       elif [ "$NX" -gt 0 ]; then NS=failed
       elif [ "$NR" -gt 0 ]; then NS=running
       elif [ "$NW" -eq 0 ]; then if [ "$OBS" -gt 0 ]; then NS=running; elif [ -n "$SLOT" ] && [ "$SLOT" -gt 0 ] && [ -f "$W/graph.pid" ]; then NS=running; else NS=pending; fi
       elif [ "$ND" -ge "$NI" ]; then NS=done
-      else NS=running; fi
-      T_CALLS=$((T_CALLS + ND)); T_TOK=$((T_TOK + NC)); T_FAIL=$((T_FAIL + NX)); T_RUN=$((T_RUN + NR)); T_SLOT=$((T_SLOT + NI))
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NID" "$NOP" "$NLAB" "$INS" "$NI" "$NS" >> "$TMPF.n"
-      ;;
-    *)
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NID" "$NOP" "$NLAB" "$INS" "0" "pending" >> "$TMPF.n"
+      else NS=running; fi ;;
+    *) NIT=0; NS=pending ;;
   esac
+  T_CALLS=$((T_CALLS + ND)); T_TOK=$((T_TOK + NC)); T_FAIL=$((T_FAIL + NX)); T_RUN=$((T_RUN + NR)); T_SLOT=$((T_SLOT + NI))
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NID" "$NOP" "$NLAB" "$INS" "${NI:-0}" "$NS" >> "$TMPF.n"
   f=$((f + 1))
-done
+done <<< "$PLAN_ROWS"
 DONE_L="$(rd "$W/done")"
 DONE_ST="$(printf '%s' "$DONE_L" | cut -f1)"
 case "$DONE_ST" in done|failed|running) RUNS="$DONE_ST";; *) RUNS=running;; esac
-
 
 STATE="$(awk -F'\t' \
   -v run="$R_RUN" -v spec="$R_SPEC" -v st="$RUNS" -v started="$R_START" -v now="$NOW" -v el="$ELAPSED" \
