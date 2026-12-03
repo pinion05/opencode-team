@@ -202,7 +202,7 @@ $(cat "$f")
     TAG="${TAG:-$FILE}"; [ -n "$TAG" ] || err "usage: swarm.sh status <tag> [--parent ses_…] [--allow-empty]"
     [ -n "$PARENT" ] || err "세션 안에서 실행하세요 또는 --parent 지정"
     re='^([^[:space:]]+)[[:space:]]+(idle|running)[[:space:]]+[^[:space:]]+[[:space:]]+(.*\['"$TAG"'\] #([0-9]+).*)$'
-    lim=1000; ordered=(); ids=(); ns=(); ni=0; nr=0; nf=0; no=0
+    lim=1000; ordered=(); ids=(); ns=(); ni=0; nr=0; nf=0; no=0; nst=0
     while IFS= read -r row; do
       [ -n "$row" ] || continue
       if [[ "$row" =~ $re ]]; then ordered+=("${BASH_REMATCH[4]}"$'\t'"$row"); ids+=("${BASH_REMATCH[1]}"); else printf '%s\n' "$row"; fi
@@ -217,12 +217,14 @@ $(cat "$f")
       tin="$(sed -n 's/^tokens : .*"input": \([0-9]*\).*/\1/p' <<<"$info")"
       if [ -z "$last" ] && [ "${tin:-0}" = 0 ] && ! dispatched "$id"; then last="미투입(생성만 됨) — 같은 spawn 을 재실행하면 채워진다"; ni=$((ni+1))
       elif [ -z "$last" ]; then last="(아직 실행 결과 없음)"; fi
+      el="$(sed -n 's/^state  : starting(\([0-9]*\)s .*/\1/p' <<<"$info")"
+      if [ "$st" = running ] && [ -n "$el" ] && [ "$el" -ge 60 ]; then last="정지 의심(첫 토큰 ${el}s 대기 — team.sh stop $id 후 같은 세션에 재지시)"; nst=$((nst+1)); fi
       [ "$st" = running ] && nr=$((nr+1))
       case "$last" in failed*|interrupted*) nf=$((nf+1));; succeeded*) no=$((no+1));; esac
       printf '%-32s %-8s %s | %s\n' "$id" "$st" "$title" "$last"
     done < <(printf '%s\n' "${ordered[@]:-}" | sort -n)
     missing="$(gaps "${ns[@]:-}")"
-    echo "워커 ${#ns[@]}개 — 요약: 미투입 $ni · 없음(생성 실패) ${missing:-없음} · 실행 중 $nr · 성공 $no · 실패 $nf"
+    echo "워커 ${#ns[@]}개 — 요약: 미투입 $ni · 없음(생성 실패) ${missing:-없음} · 실행 중 $nr · 성공 $no · 실패 $nf · 정지 의심 $nst"
     if [ "${#ns[@]}" -ge "$lim" ]; then echo "[swarm.sh] 목록 창($lim)이 가득 찼다 — 이 tag 의 워커가 더 있을 수 있다. '없음' 은 창 밖으로 잘린 것일 수 있으니 team.sh ls --parent $PARENT --search '[$TAG] #' --limit N 으로 직접 확인하세요" >&2; fi
     [ ${#ns[@]} -gt 0 ] || { echo "[swarm.sh] tag '$TAG' 에 해당하는 워커가 없습니다 — spawn 을 했는지/tag 오타를 확인하세요(0 으로 보려면 --allow-empty)" >&2; [ "$AE" = 1 ] && exit 0; exit 1; } ;;
   *) usage;;

@@ -88,6 +88,12 @@ run "$SW" status bhtst --parent ses_root --allow-empty
 check "status: --allow-empty 면 0(#54)" "$RC" 0
 run "$SW" status t4 --parent ses_root
 has "status: 정상 tag 총계 표시" "워커 3개" "$OUT"
+run FAKE_STUCK=ses_swarm_stall_1 "$T" new "[stall] #1 stuck" --model p/m1 --id ses_swarm_stall_1 --parent ses_root
+run "$SW" status stall --parent ses_root
+check "status: 첫 토큰 60s 넘게 멈춘 워커는 정지 의심(#87)" "$RC $(tf "$(printf '%s' "$OUT" | grep -c 'ses_swarm_stall_1 .*running.*정지 의심(첫 토큰')") $(tf "$(printf '%s' "$OUT" | grep -c '정지 의심 1$')")" "0 True True"
+has "status: 정지 의심 안내에 stop+재지시(#87)" "team.sh stop ses_swarm_stall_1 후 같은 세션에 재지시" "$OUT"
+run "$SW" status t4 --parent ses_root
+check "status: 멈춘 워커 없으면 정지 의심 0(#87)" "$(tf "$(printf '%s' "$OUT" | grep -c '정지 의심 0$')")" "True"
 for i in $(seq 1 101); do printf 'T%d :: do thing %d\n' $i $i; done >"$work/big.txt"
 run "$SW" spawn "$work/big.txt" --tag big --models p/m1 --parent ses_root
 has "status: 101 워커 발사(#72)" "발사 101/101" "$ERR"
