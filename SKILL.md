@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 2.1.9
+version: 2.1.10
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -247,7 +247,7 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
   스펙은 한 줄에 `<id> = <op> …`: `split <파일> N` / `lines <파일>` / `file <파일>`(항목 생성) · `map <노드> "지시"`(항목마다 워커 1개,
   `{{n}}/{{N}}` 치환, `--repeat K` 역할 분할) · `reduce <노드…> "지시"`(한 워커에 통합, `--group K` = 부분 팬인 → 계층 집계).
   워커는 부모 없는 루트 세션이라 **중간 보고가 메인에 오지 않는다** — 메인 컨텍스트는 최종 노드 출력만큼만 늘고 워커는 호출 1회(≈10K).
-  부분 실패는 `(입력 없음)`으로 이어가고 끝에 실패 목록(exit 1). 실측: `references/swarm-notes.md`.
+  상위 일부가 실패하면 reduce 는 띄우지 않고 끝에 실패 목록(exit 1), `--allow-partial` 은 남은 입력으로 이어간다. 실측: `references/swarm-notes.md`.
 
 ## 9. 팁 & 함정 (전부 실측)
 
