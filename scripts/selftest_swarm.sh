@@ -37,12 +37,13 @@ cfield_all() { local b; while IFS= read -r b; do cfield "$b" "$1"; done < <(crea
 spf() { printf '%s' "$2" >"$work/$1"; echo "$work/$1"; }
 
 chunks="$work/chunks.txt"; printf '# 주석\nA :: do alpha\n\nB :: do beta\nC :: do gamma\n' >"$chunks"
+run "$T" new root --model p/m1 --id ses_root
 base=("$SW" spawn "$chunks" --models p/m1,p/m2 --parent ses_root)
 
 run "${base[@]}" --tag t1 --background "배경 한 줄" --cap 5
 check "spawn: exit 0" "$RC" 0
 has "spawn: 행 출력에 결정적 id" "ses_swarm_t1_1" "$OUT"; has "spawn: #3 도 출력" "ses_swarm_t1_3" "$OUT"
-check "spawn: 지정한 부모로 3개 생성" "$(for p in "$state"/sessions/*; do echo "$(cat "$p/parentID")"; done | LC_ALL=C sort | paste -sd' ')" '"ses_root" "ses_root" "ses_root"'
+check "spawn: 지정한 부모로 3개 생성" "$(for p in "$state"/sessions/*; do [ "$(basename "$p")" = ses_root ] && continue; echo "$(cat "$p/parentID")"; done | LC_ALL=C sort | paste -sd' ')" '"ses_root" "ses_root" "ses_root"'
 check "spawn: 모델 라운드로빈" "$(for i in 1 2 3; do jget .id <"$state/sessions/ses_swarm_t1_$i/model"; done | paste -sd' ')" "m1 m2 m1"
 check "spawn: 투입 3건(빈 줄·주석 제외)" "$(prompts_prefix_n ses_swarm_t1_)" 3
 p1="$(prompt_first ses_swarm_t1_1)"
@@ -64,7 +65,7 @@ has "재실행: 이미 투입 표시" "이미 투입" "$OUT"
 check "재실행: #1·#3 재투입 없음(각 1회씩만)" "$(( $(prompt_n ses_swarm_t2_1) + $(prompt_n ses_swarm_t2_3) ))" 2
 check "재실행: #2 채워짐" "$(prompt_n ses_swarm_t2_2)" 1
 has "재실행: 요약에 생략 수" "생략 2" "$ERR"
-check "재실행: 세션 수 불변(6)" "$(sess_count)" 6
+check "재실행: 세션 수 불변(6)" "$(($(sess_count) - 1))" 6
 check "재실행: 다른 tag(t1) 는 그대로" "$(prompts_prefix_n ses_swarm_t1_)" 3
 
 run FAKE_FAIL_CREATE=ses_swarm_t3_2 "${base[@]}" --tag t3
@@ -230,6 +231,18 @@ has "say --queue: '보내지 않았다' 문구(#96)" "메시지를 보내지 않
 TB="$work/tbin"; mkdir -p "$TB"; printf '#!/bin/sh\nfor a in "$@"; do shift; [ -n "${FIRST:-}" ] || { FIRST=1; [ "$a" -gt 1 ] 2>/dev/null && a=1; }; set -- "$@" "$a"; done\nexec /usr/bin/timeout "$@"\n' > "$TB/timeout"; chmod +x "$TB/timeout"
 "$TB/timeout" 5 sleep 0.2 && e0=$(date +%s) && run env PATH="$TB:$PATH" FAKE_SAY_TO=ses_sayto "$T" wait ses_sayto --timeout 3; e1=$(date +%s)
 check "wait: 서버 한계보다 짧은 조각으로 나눠 --timeout 까지 대기(#94)" "$RC $((e1 - e0 >= 2)) $(tf "$(printf '%s' "$ERR" | grep -c '실패')")" "124 1 False"
+
+head -c 70000 /dev/zero | tr '\0' x >"$work/long104.txt"; run "$SW" split "$work/long104.txt" 3 "$work/o104a"
+has "split: 60KB 넘는 줄이 원인이면 '줄 단위로 못 나눈다' 경고(#104)" "60KB 넘는 줄이 있어 줄 단위 분할로는 더 나눌 수 없다" "$ERR"
+seq 1 9000 | sed 's/^/line /; s/$/ some text here/' >"$work/short104.txt"
+run "$SW" split "$work/short104.txt" 2 "$work/o104b"
+has "split: 짧은 줄인데 조각이 60KB 넘으면 'N 을 늘리라' 경고(#104)" "N 을 늘려 다시 나누세요(지금 N=2)" "$ERR"
+run "$SW" split "$work/short104.txt" 20 "$work/o104c"
+check "split: 조각이 다 60KB 이하면 경고 없음(#104)" "$(tf "$(printf '%s' "$ERR" | grep -c '60KB')")" "False"
+run env OC_BIN=/bin/false "$T" ls --roots
+check "ls: session.list 실패를 삼키지 않음(#105)" "$RC" 1
+run env OC_BIN=/bin/false "$SW" status nope --parent ses_x --allow-empty
+check "status: 워커 목록 조회 실패 시 rc≠0(#105)" "$RC $(( RC == 0 ? 1 : 0 ))" "1 0"; has "status: 조회 실패 안내(#105)" "워커 목록 조회 실패" "$ERR"
 
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume

@@ -155,6 +155,12 @@ case "$CMD" in
         printf "%d chunks → %s\n", n, OUT
         exit n == 0
       }' "$SRC" || err "나눌 내용이 없습니다: $SRC"
+    big=0; for f in "$OUT"/chunk_*.txt; do [ "$(wc -c <"$f")" -gt 60000 ] && big=$((big + 1)); done
+    if [ "$big" -gt 0 ]; then
+      maxl="$(awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }' "$SRC")"
+      if [ "$maxl" -gt 60000 ]; then echo "[swarm.sh] ⚠ 조각 $big개가 60KB 를 넘어 spawn 이 거절한다 — 원본에 60KB 넘는 줄이 있어 줄 단위 분할로는 더 나눌 수 없다. 그 줄을 접거나 따로 처리하세요" >&2
+      else echo "[swarm.sh] ⚠ 조각 $big개가 60KB 를 넘어 spawn 이 거절한다 — N 을 늘려 다시 나누세요(지금 N=$N)" >&2; fi
+    fi
     ;;
   spawn)
     parse "$@"
@@ -189,7 +195,7 @@ case "$CMD" in
       n=$((k+1)); m="${MODELS[$((k % ${#MODELS[@]}))]}"; id="ses_swarm_${TAG}_${n}"
       if [ -n "$CDIR" ]; then
         f="${ITEMS[$k]}"; title="$PREFIX ($(basename "$f"))"
-        if [ "$(wc -c <"$f")" -gt 60000 ]; then FAILED+=("#$n 조각: $(basename "$f") 가 너무 큼(>60KB) — swarm.sh split 으로 더 나누세요"); continue; fi
+        if [ "$(wc -c <"$f")" -gt 60000 ]; then FAILED+=("#$n 조각: $(basename "$f") 가 너무 큼(>60KB) — swarm.sh split 으로 더 나누세요(60KB 넘는 줄이 원인이면 나눠지지 않는다)"); continue; fi
         P="$PROMPT_HEAD
 담당: $PREFIX 조각 ${n}/${N} — $TASK"
         [ -z "$BG" ] || P="$P
@@ -241,11 +247,13 @@ $(cat "$f")
     [ -n "$PARENT" ] || err "세션 안에서 실행하세요 또는 --parent 지정"
     re='^([^[:space:]]+)[[:space:]]+(idle|running)[[:space:]]+[^[:space:]]+[[:space:]]+(.*\['"$TAG"'\] #([0-9]+).*)$'
     lim=1000; ordered=(); ids=(); ns=(); ni=0; nr=0; nf=0; no=0; nst=0
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/opencode-swarm-status.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+    lsrc=0; "$T" ls --parent "$PARENT" --search "[$TAG] #" --limit "$lim" >"$tmp/ls.out" || lsrc=$?
+    [ "$lsrc" -eq 0 ] || { echo "[swarm.sh] 워커 목록 조회 실패(team.sh ls rc=$lsrc) — team.sh info $PARENT 로 부모 세션을 확인하세요" >&2; exit "$lsrc"; }
     while IFS= read -r row; do
       [ -n "$row" ] || continue
       if [[ "$row" =~ $re ]]; then ordered+=("${BASH_REMATCH[4]}"$'\t'"$row"); ids+=("${BASH_REMATCH[1]}"); else printf '%s\n' "$row"; fi
-    done < <("$T" ls --parent "$PARENT" --search "[$TAG] #" --limit "$lim")
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/opencode-swarm-status.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+    done <"$tmp/ls.out"
     [ ${#ids[@]} -eq 0 ] || printf '%s\n' "${ids[@]}" | xargs -P 8 -I SID sh -c '"$1" info "$2" >"$3/$2" 2>/dev/null || true' _ "$T" SID "$tmp"
     while IFS=$'\t' read -r n row; do
       [[ "$row" =~ $re ]] || continue

@@ -515,7 +515,7 @@ case "$cmd" in
     else parent="$OPENCODE_SESSION_ID"; fi
     args=(--param "limit=${OPTS[--limit]:-50}" --param "parentID=$parent")
     [ -z "${OPTS[--search]:-}" ] || args+=(--param "search=${OPTS[--search]}")
-    listed="$(api session.list "${args[@]}" | jrun "$SESSIONS_AWK" "")" || listed=""
+    listed="$(api session.list "${args[@]}" | jrun "$SESSIONS_AWK" "")"
     [ -z "$listed" ] || printf '%s\n' "$listed"
     if [ "$(printf '%s\n' "$listed" | grep -c .)" -ge "${OPTS[--limit]:-50}" ]; then
       echo "[team.sh] 목록이 --limit ${OPTS[--limit]:-50} 에서 잘렸다(더 있을 수 있다) — 더 보려면 --limit 을 늘리세요" >&2
