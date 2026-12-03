@@ -458,7 +458,7 @@ case "$cmd" in
     elif [ $res -eq 3 ] && [ $rc -eq 0 ]; then err "응답 텍스트가 없습니다 (도구 호출만 하고 끝났거나 아직 실행 중). team.sh info $sid · team.sh read $sid --all"
     elif [ $res -eq 0 ] || [ $res -eq 3 ]; then :
     else err "${out:-응답을 읽지 못했습니다 — 세션 상태를 team.sh info $sid · team.sh read $sid --all 로 확인}"; fi
-    [ $rc -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s)" >&2; exit 124; }
+    [ $rc -eq 0 ] || { echo "[team.sh] 아직 실행 중입니다 (timeout ${to}s) — 질문은 세션에 접수됐고 현재 도구 호출이 끝나면 전달된다. 다시 묻지 말고 team.sh wait $sid · team.sh read $sid 로 답을 회수하세요" >&2; exit 124; }
     ;;
 
   wait)

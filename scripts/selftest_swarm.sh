@@ -244,6 +244,9 @@ check "ls: session.list 실패를 삼키지 않음(#105)" "$RC" 1
 run env OC_BIN=/bin/false "$SW" status nope --parent ses_x --allow-empty
 check "status: 워커 목록 조회 실패 시 rc≠0(#105)" "$RC $(( RC == 0 ? 1 : 0 ))" "1 0"; has "status: 조회 실패 안내(#105)" "워커 목록 조회 실패" "$ERR"
 
+run FAKE_SAY_TO=ses_sayto "$T" say ses_sayto "Q-late" --timeout 2
+has "say: 타임아웃 문구가 '질문은 접수됨·중복 질의 금지·read 로 회수' 를 안내(#109)" "다시 묻지 말고 team.sh wait ses_sayto · team.sh read ses_sayto 로 답을 회수" "$ERR"
+
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
 check "parse: --label --no-resume → 값 누락 에러(#49)" "$RC" 1; has "parse: --label 뒤 플래그 안내" "--label 에 값이 필요" "$ERR"
@@ -427,8 +430,18 @@ check "graph #64: 입력 0개 reduce 도 exit 1" "$RC" 1
 check "graph #64: 보고 블록이 stdout 에(usage 약속 — 헤더·배너·실패 목록·요약)" "$(tf "$(printf '%s' "$OUT" | grep -c '최종 출력')")$(tf "$(printf '%s' "$OUT" | grep -c '⚠ 실패 5개')")$(tf "$(printf '%s' "$OUT" | grep -c '집계할 항목이 없다')")" "TrueTrueTrue"
 has "graph #64: 요약 줄" "실패 5 ·" "$OUT"
 check "graph #74: stderr 에 각 실패는 한 번만(끝의 중복 목록 없음)" "$(printf '%s\n' "$ERR" | grep -c 'm #1 생성')" "1"
+printf 'L = lines todo.txt\nM1 = map L "q"\nM2 = map L "q" --models p/no-such\nM3 = map L "q"\nG1 = reduce M1 M2 "q" --group 2\nG2 = reduce G1 M3 "q" --allow-partial\n' >"$spec"
+run "$G" run "$spec" --work "${gw}sk" --models p/m1 --run-id t11 --keep
+g2p="$(prompt_last ses_gt11_G2_1)"
+has "graph #108: --allow-partial 하류 프롬프트에 스킵된 상류 갈래가 적힘" "입력 노드 G1 은 상위 실패로 통째로 스킵됐다" "$g2p"
+has "graph #108: 살아남은 갈래만 결과로 주어짐(3/3)" "--- 결과 3/3 (M3 #3) ---" "$g2p"
+printf 'L = lines todo.txt\nM1 = map L "q"\nM2 = map L "q" --models p/no-such\nM3 = map L "q"\nG1 = reduce M1 M2 "q" --group 2\nG2 = reduce G1 M3 "q"\n' >"$spec"
+run "$G" run "$spec" --work "${gw}sn" --models p/m1 --run-id t12 --keep
+check "graph #108: --allow-partial 없어도 영향 없는 분기는 끝까지(기존 다이아몬드 정책 유지)" "$RC $(tf "$(printf '%s' "$OUT" | grep -c 'ACK results=3')")" "1 True"
+has "graph #108: 그 경우에도 하류 프롬프트엔 스킵된 갈래가 적힘(조용한 불완전 아님)" "입력 노드 G1 은 상위 실패로 통째로 스킵됐다" "$(prompt_last ses_gt12_G2_1)"
 P="$work/nobin"; mkdir -p "$P"; cp -as /usr/bin/. "$P/" 2>/dev/null; cp -as /bin/. "$P/" 2>/dev/null; rm -f "$P"/nc "$P"/ncat "$P"/netcat "$P"/busybox "$P"/socat
 if [ -x "$P/awk" ] && [ -x "$P/setsid" ] && ! PATH="$P" command -v nc >/dev/null 2>&1; then
+  printf '%s\n' "$SPEC0" >"$spec"
   run env PATH="$P" "$G" run "$spec" --work "${gw}d" --models p/m1 --run-id t8 --dash=4798
   check "graph --dash: nc 없어도 런은 끝까지(#82)" "$RC $(tf "$(printf '%s' "$OUT" | grep -c '^## final')")" "0 True"
   has "graph --dash: nc 없음 안내 + 스냅샷 경로(#82)" "nc 가 없어 라이브 대시보드를 띄우지 못했다 — 종료 후 스냅샷: " "$OUT"

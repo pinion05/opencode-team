@@ -263,6 +263,7 @@ reduce_prompt() {
   local i; printf '%s\n' "여러 워커의 결과를 통합하는 집계자입니다. 과업: $1"
   for ((i = 0; i < ${#RV[@]}; i++)); do printf '%s\n%s\n' "--- 결과 $((i + 1))/${#RV[@]} (${RL[$i]}) ---" "${RV[$i]}"; done
   printf '%s\n' "--- 끝 ---" "출력은 ${2}줄 이내로. 아래 결과만 근거로 삼을 것(도구 호출이 필요 없다). 출처가 중요하면 (결과 번호)를 붙일 것."
+  if [ -n "${5:-}" ]; then printf '%s\n' "입력 노드${5} 은 상위 실패로 통째로 스킵됐다 — 그 갈래의 정보는 결과에 없다(없는 채로 통합하고 최종 출력에 빠졌다고 적을 것)."; fi
   if [ "${4:-0}" -gt 0 ]; then
     printf '%s\n' "원래 입력 ${3}개 중 ${4}개는 워커 실패로 빠져 있다 — 그 부분은 다루지 말고 내용을 지어내지 마라."
     if [ $(( ${3} - ${4} )) -gt ${#RV[@]} ]; then printf '%s\n' "살아남은 $(( ${3} - ${4} ))개는 여러 집계로 나뉘었고 이 집계는 그중 ${#RV[@]}개다 — 나머지는 빠진 것이 아니니 누락으로 언급하지 마라."; fi
@@ -366,12 +367,12 @@ for i in "${!N_ID[@]}"; do
         run_batch "$id" "$cap" "$nm" "$agent"
       fi ;;
     reduce)
-      group="$(node_opt "$opts" --group 0)"; M=0
-      for s in "${ins[@]}"; do M=$((M + ${COUNT[$s]})); done
+      group="$(node_opt "$opts" --group 0)"; M=0; SKP=""
+      for s in "${ins[@]}"; do M=$((M + ${COUNT[$s]})); [ "$CMD" = run ] && [ -f "$WORK/w/$s.skip" ] && SKP="$SKP $s"; done
       if [ "$M" -ge 1 ]; then :; elif [ "$CMD" = run ]; then fail "$id: 집계할 항목이 없다(상위 워커 전부 실패)"; printf 'skip' > "$WORK/w/$id.skip"; COUNT[$id]=0; continue; else err "$id: 집계할 항목이 없다"; fi
       [ "$group" -gt 0 ] || group="$M"
       total=$(( (M + group - 1) / group )); COUNT[$id]=$total
-      if [ "$CMD" = run ]; then
+      if [ "$CMD" = run ]; then printf '%s' "$total" > "$WORK/w/$id.total"
         AL=(); AV=(); missing=0
         for s in "${ins[@]}"; do for ((k = 1; k <= ${COUNT[$s]}; k++)); do
           if item_has "$s" "$k"; then AL+=("$s #$k"); AV+=("$(item_get "$s" "$k")"); else missing=$((missing + 1)); fi
@@ -386,9 +387,8 @@ for i in "${!N_ID[@]}"; do
         for ((g = 1; g <= total; g++)); do
           RL=(); RV=(); for ((k = (g - 1) * group + 1; k <= g * group && k <= nal; k++)); do RL+=("${AL[$((k - 1))]}"); RV+=("${AV[$((k - 1))]}"); done
           if [ "$(printf '%s\n' "${RV[@]}" | wc -c)" -gt 60000 ]; then err "$id #$g: 집계 입력이 너무 큼(>60KB) — --group 으로 나누거나 앞 단계 --cap 을 줄여라"; fi
-          BK+=("$g"); BP+=("$(reduce_prompt "$prompt" "$cap" "$M" "$missing")")
+          BK+=("$g"); BP+=("$(reduce_prompt "$prompt" "$cap" "$M" "$missing" "$SKP")")
         done
-        printf '%s' "$total" > "$WORK/w/$id.total"
         run_batch "$id" "$cap" "$nm" "$agent"
       fi ;;
   esac

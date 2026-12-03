@@ -309,5 +309,6 @@ fails "say: 빈 텍스트" $T say "$A" ""
 if [ "$FULL" = 1 ]; then
   ARC=$(timeout 90 opencode run --archived --format json -m "$MODEL" 'Reply exactly: ARC' 2>/dev/null | while IFS= read -r l; do
     [ "$(jget .type 2>/dev/null <<<"$l")" = text ] && { jget .sessionID 2>/dev/null <<<"$l"; break; }; done); [ -n "$ARC" ] && MADE+=("$ARC")
-has "archived 세션에도 say 동작" "UNARCH_OK" "$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 150)"
+for i in 1 2 3; do o="$("$T" say "$ARC" 'Reply exactly: UNARCH_OK' --timeout 150 2>&1)"; [[ "$o" == *UNARCH_OK* ]] && break; done
+has "archived 세션에도 say 동작(모델 오타는 3회 재시도)" "UNARCH_OK" "$o"
 fi
