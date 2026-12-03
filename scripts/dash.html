@@ -151,6 +151,7 @@ footer .right{margin-left:auto;color:var(--g1)}
     for(var i=0;i<n.length;i++) maxItems = Math.max(maxItems, num(n[i].items));
     var nCount = Math.max(1, Math.min(9, n.length));
     var narrow = W < 560;
+    var big = Math.min(W, H) >= 700 ? 1.18 : 1;
     for(var j=0;j<n.length;j++){
       var nd = n[j];
       var r0 = kept ? kept.r : 0;
@@ -159,6 +160,7 @@ footer .right{margin-left:auto;color:var(--g1)}
       if(isInputOp(nd.op)) target = 34;
       else if(str(nd.op) === "reduce") target = 30;
       else target = clamp(17 + Math.sqrt(it) * 1.9, 19, 28);
+      target = target * big;
       if(narrow) target = target * 0.88;
       if(kept && (target - r0) < 6 && r0 > 0) target = r0;
       map[str(nd.id)] = { r: r0 > 0 ? r0 * 0.5 + target * 0.5 : target };
@@ -212,7 +214,7 @@ footer .right{margin-left:auto;color:var(--g1)}
     for(var c2=0;c2<nodes.length;c2++){
       var nd2 = nodes[c2];
       var slots = Math.max(1, num(nd2.items), nd2.workers.length);
-      var mxd = Math.max(1, Math.min(8, slots));
+      var mxd = Math.max(1, Math.min(5, slots));
       var prev = (graph.ids && graph.ids[nd2.id] && graph.ids[nd2.id].sats) || [];
       for(var k=0;k<nd2.workers.length;k++){
         var wk = nd2.workers[k] || {};
@@ -220,7 +222,7 @@ footer .right{margin-left:auto;color:var(--g1)}
         var ring = Math.floor((kk - 1) / mxd);
         var inRing = Math.max(1, Math.min(mxd, slots - ring * mxd));
         var ang = (((kk - 1) % mxd) % inRing) / inRing * TAU + nd2.seed;
-        var ringR = nd2.r + (W < 560 ? 6 : 8) + ring * (W < 560 ? 5 : 7);
+        var ringR = nd2.r + (W < 560 ? 9 : 12) + ring * (W < 560 ? 8 : 11);
         var os = null;
         for(var pi=0;pi<prev.length;pi++){ if(prev[pi].k === kk){ os = prev[pi]; break; } }
         nd2.sats.push({
@@ -250,12 +252,18 @@ footer .right{margin-left:auto;color:var(--g1)}
     return m;
   }
 
+  function collisionCircles(n){
+    var out = [[n.x, n.y, n.r]];
+    var lb = n._lb;
+    if(lb && !n.drag){ out.push([n.x, n.y + lb.y + lb.h / 2, Math.max(lb.w / 2, lb.h / 2) * 0.9]); }
+    return out;
+  }
   function physics(dt){
     var nodes = graph.nodes, n = nodes.length;
     if(!n) return;
     var cx = W/2, cy = H/2;
     var narrow = W < 560;
-    var L = narrow ? 70 : 104;
+    var L = narrow ? 72 : 118;
     var i, j, a, b, dx, dy, d2, d, f;
     for(i=0;i<n;i++){ a = nodes[i]; a.fx = 0; a.fy = 0; }
     for(i=0;i<n;i++){
@@ -264,17 +272,16 @@ footer .right{margin-left:auto;color:var(--g1)}
         dx = b.x - a.x; dy = b.y - a.y; d2 = dx*dx + dy*dy;
         if(d2 < 1) d2 = 1;
         d = Math.sqrt(d2);
-        var ndist = a.r + b.r + 22;
         var damp = Math.min(1, d2 / (L*L*2.2));
-        f = Math.min(0.40, (a.r + b.r + 24) * (a.r + b.r + 24) * 0.9 / d2 * (narrow ? 0.42 : 1)) * (0.18 + 0.82*damp);
-        var nxn = dx/d, nyn = dy/d;
-        if(d >= ndist){
-          a.fx -= nxn*f; a.fy -= nyn*f;
-          b.fx += nxn*f; b.fy += nyn*f;
-        } else {
-          f = (d - ndist) * 1.20;
-          a.fx += nxn*f; a.fy += nyn*f;
-          b.fx -= nxn*f; b.fy -= nyn*f;
+        var ca = collisionCircles(a), cb = collisionCircles(b);
+        for(var ci=0; ci<ca.length; ci++) for(var cj=0; cj<cb.length; cj++){
+          var p = ca[ci], q = cb[cj];
+          var ddx = q[0] - p[0], ddy = q[1] - p[1], dd2 = ddx*ddx + ddy*ddy; if(dd2 < 1) dd2 = 1;
+          var dd = Math.sqrt(dd2), mind = p[2] + q[2] + 10;
+          var ff = Math.min(0.40, mind * mind * 0.9 / dd2 * (narrow ? 0.42 : 1)) * (0.18 + 0.82*damp);
+          var ux = ddx/dd, uy = ddy/dd;
+          if(dd >= mind){ a.fx -= ux*ff; a.fy -= uy*ff; b.fx += ux*ff; b.fy += uy*ff; }
+          else { ff = (dd - mind) * 1.20; a.fx += ux*ff; a.fy += uy*ff; b.fx -= ux*ff; b.fy -= uy*ff; }
         }
       }
     }
@@ -291,7 +298,7 @@ footer .right{margin-left:auto;color:var(--g1)}
         b.fx -= nx2*f; b.fy -= ny2*f;
       }
     }
-    var R0 = Math.min(W, H) * 0.262;
+    var R0 = Math.min(W, H) * (graph.nodes.length >= 6 ? 0.33 : 0.262);
     var cxs = 0, cys = 0, mcount = 0;
     for(i=0;i<n;i++){ cxs += nodes[i].x; cys += nodes[i].y; mcount++; }
     var gx = cx - cxs/mcount, gy = cy - cys/mcount;
@@ -391,84 +398,16 @@ footer .right{margin-left:auto;color:var(--g1)}
     return [s.slice(0, max - 1) + "…"];
   }
 
-  function labelBox(n){
-    if(!n._lb){ return null; }
-    return { x: n.x + n._lb.x, y: n.y + n._lb.y, w: n._lb.w, h: n._lb.h };
-  }
-
-  function rectsHit(a, b, pad){
-    pad = pad || 0;
-    return a.x < b.x + b.w + pad && b.x < a.x + a.w + pad &&
-           a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
-  }
-
-  function circleHitsRect(cx, cy, r, rc, pad){
-    var nx = Math.max(rc.x, Math.min(cx, rc.x + rc.w));
-    var ny = Math.max(rc.y, Math.min(cy, rc.y + rc.h));
-    var dx = cx - nx, dy = cy - ny;
-    return dx*dx + dy*dy < (r + pad) * (r + pad);
-  }
-
   function planLabel(n, fsz){
     var narrow2 = W < 560;
-    var maxCh = narrow2 ? 10 : 13;
-    var lines = wrapLabel(n.label, maxCh);
-    var opS = n.op.toUpperCase() + " · " + n.id;
-    var w1 = 0, i;
-    for(i=0;i<lines.length;i++) w1 = Math.max(w1, lines[i].length);
-    var w = (Math.max(w1, opS.length) * fsz * 0.62) + 4;
-    var h = fsz + 3 + lines.length * (fsz + 2);
-    var pad = 4;
-    var cands = [
-      { side: "b", ox: -w/2, oy: n.r + 5 },
-      { side: "t", ox: -w/2, oy: -n.r - 5 - h },
-      { side: "br", ox: n.r * 0.72, oy: n.r * 0.72 },
-      { side: "bl", ox: -n.r * 0.72 - w, oy: n.r * 0.72 },
-      { side: "tr", ox: n.r * 0.72, oy: -n.r * 0.72 - h },
-      { side: "tl", ox: -n.r * 0.72 - w, oy: -n.r * 0.72 - h }
-    ];
-    for(var c=0;c<cands.length;c++){
-      var cd = cands[c];
-      var rc = { x: cd.ox, y: cd.oy, w: w, h: h };
-      var ax = n.x + rc.x, ay = n.y + rc.y;
-      var abs = { x: ax, y: ay, w: w, h: h };
-      var free = true;
-      for(i=0;i<graph.nodes.length && free;i++){
-        var o = graph.nodes[i];
-        if(o === n) continue;
-        if(circleHitsRect(o.x, o.y, o.r, abs, pad)) free = false;
-        if(rectsHit(abs, { x: o.x - o.r - pad, y: o.y - o.r - pad, w: o.r*2 + pad*2, h: o.r*2 + pad*2 }, 0)) free = false;
-        var ob = labelBox(o);
-        if(ob && rectsHit(abs, ob, pad)) free = false;
-      }
-      if(!free){
-        for(i=0;i<n.sats.length && free;i++){
-          if(circleHitsRect(n.sats[i].x, n.sats[i].y, 8, abs, 0)) free = false;
-        }
-      }
-      if(free){
-        n._lb = { x: rc.x, y: rc.y, w: w, h: h, side: cd.side, lines: lines, opS: opS, fsz: fsz };
-        return;
-      }
+    var head = n.op.toUpperCase() + " · ";
+    var w = (head.length + str(n.id).length) * fsz * 0.62 + 4, h = fsz + 4;
+    var sub = "";
+    if(isInputOp(n.op)){
+      sub = str(n.label); if(sub.length > (narrow2 ? 14 : 18)) sub = sub.slice(0, (narrow2 ? 13 : 17)) + "…";
+      w = Math.max(w, sub.length * fsz * 0.62 + 4); h = h + fsz + 2;
     }
-    var best = null, bestScore = 1e9;
-    for(var b2=0;b2<cands.length;b2++){
-      var rc2 = { x: cands[b2].ox, y: cands[b2].oy, w: w, h: h };
-      var ab2 = { x: n.x + rc2.x, y: n.y + rc2.y, w: w, h: h };
-      var sc = 0;
-      for(i=0;i<graph.nodes.length;i++){
-        var o2 = graph.nodes[i];
-        if(o2 === n) continue;
-        var nx2 = Math.max(ab2.x, Math.min(o2.x, ab2.x + ab2.w));
-        var ny2 = Math.max(ab2.y, Math.min(o2.y, ab2.y + ab2.h));
-        var ddx = o2.x - nx2, ddy = o2.y - ny2, dd2 = ddx*ddx + ddy*ddy;
-        if(dd2 < o2.r * o2.r) sc += 1000 - Math.sqrt(dd2);
-        var ob2 = labelBox(o2);
-        if(ob2 && rectsHit(ab2, ob2, 0)) sc += 500;
-      }
-      if(sc < bestScore){ bestScore = sc; best = rc2; }
-    }
-    n._lb = { x: best.x, y: best.y, w: w, h: h, side: "b", lines: lines, opS: opS, fsz: fsz };
+    n._lb = { x: -w / 2, y: n.r + 7, w: w, h: h, head: head, sub: sub, fsz: fsz };
   }
 
   function planLabels(){
@@ -545,23 +484,31 @@ footer .right{margin-left:auto;color:var(--g1)}
     if(s === "skipped") fx.globalAlpha = 0.45;
     for(var k2=0;k2<n.sats.length;k2++) drawSatLabel(n, n.sats[k2], isHover);
     var lb = n._lb;
-    var lines = isHover ? wrapLabel(n.label, 40) : (lb ? lb.lines : wrapLabel(n.label, 13));
     var fs = isHover ? 12 : (lb ? lb.fsz : 11);
-    if(isHover){
-      lb = { y: r + 5, side: "b" };
-    } else if(!lb){
-      lb = { side: "b", y: r + 5 };
-    }
-    var baseY = y + lb.y + (fs + 3) / 2 + 1;
-    var tx = (!isHover && typeof lb.x === "number" && typeof lb.w === "number") ? x + lb.x + lb.w / 2 : x;
-    fx.textAlign = "center";
+    var baseY = y + r + 7 + fs / 2 + 2;
+    var head = lb ? lb.head : n.op.toUpperCase() + " · ";
+    var idt = str(n.id), sub = lb ? lb.sub : "";
+    fx.textAlign = "left";
     fx.textBaseline = "middle";
     fx.font = "400 " + (fs - 1.5) + "px ui-monospace,Menlo,Consolas,monospace";
+    var hw = fx.measureText(head).width;
+    fx.font = "600 " + fs + "px ui-monospace,Menlo,Consolas,monospace";
+    var iw = fx.measureText(idt).width;
+    var tx = x - (hw + iw) / 2;
+    fx.font = "400 " + (fs - 1.5) + "px ui-monospace,Menlo,Consolas,monospace";
     fx.fillStyle = isHover ? COL.g2 : COL.g1;
-    fx.fillText(n.op.toUpperCase() + " · " + n.id, tx, baseY);
+    fx.fillText(head, tx, baseY);
     fx.font = "600 " + fs + "px ui-monospace,Menlo,Consolas,monospace";
     fx.fillStyle = COL.ink;
-    for(var li=0;li<lines.length;li++) fx.fillText(lines[li], tx, baseY + (fs + 2) * (li + 1));
+    fx.fillText(idt, tx + hw, baseY);
+    fx.textAlign = "center";
+    if(sub){ fx.font = "400 " + (fs - 1.5) + "px ui-monospace,Menlo,Consolas,monospace"; fx.fillStyle = COL.g2; fx.fillText(sub, x, baseY + fs + 2); }
+    if(isHover){
+      var lines = wrapLabel(n.label, 40);
+      fx.font = "400 " + (fs - 1.5) + "px ui-monospace,Menlo,Consolas,monospace";
+      fx.fillStyle = COL.g1;
+      for(var li=0;li<lines.length;li++) fx.fillText(lines[li], x, baseY + (fs + 2) * (li + (sub ? 2 : 1)));
+    }
     fx.restore();
   }
 
@@ -622,8 +569,7 @@ footer .right{margin-left:auto;color:var(--g1)}
         var s = a.sats[k];
         var tx = a.x + Math.cos(s.ang)*(s.ringR + a.r*0.25);
         var ty = a.y + Math.sin(s.ang)*(s.ringR + a.r*0.25);
-        if(!isFinite(s.x) || !isFinite(s.y)){ s.x = tx; s.y = ty; }
-        else { s.x += (tx - s.x) * 0.2; s.y += (ty - s.y) * 0.2; }
+        s.x = tx; s.y = ty;
       }
     }
     drawEdges(t);
@@ -693,7 +639,7 @@ footer .right{margin-left:auto;color:var(--g1)}
     var t = reduced ? 3.0 : (snapT + (ts - (last - dt*1000)) / 1000);
     t = reduced ? 3.0 : ts / 1000;
     if(!reduced && !physSleep){
-      var steps = 2;
+      var steps = Math.min(10, Math.max(1, Math.round(dt / 0.0167)));
       for(var si=0;si<steps;si++) physics(dt/steps);
       if(!dragNode && Date.now() - lastWake > 2500 && maxVel() < 0.02) physSleep = true;
     }
@@ -977,12 +923,13 @@ footer .right{margin-left:auto;color:var(--g1)}
     pollTimer = setInterval(poll, 1000);
   }
 
-  function poll(){
+  function poll(tries){
+    tries = tries || 0;
     var ctl = null;
     try { ctl = new AbortController(); } catch(e){}
     var opts = { cache: "no-store" };
     if(ctl) opts.signal = ctl.signal;
-    var timer = setTimeout(function(){ if(ctl) ctl.abort(); }, 900);
+    var timer = setTimeout(function(){ if(ctl) ctl.abort(); }, 3000);
     fetch("/state.json", opts).then(function(r){
       if(!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
@@ -995,6 +942,7 @@ footer .right{margin-left:auto;color:var(--g1)}
       if(wasDis) renderFooter();
     }).catch(function(){
       clearTimeout(timer);
+      if(tries < 3){ setTimeout(function(){ poll(tries + 1); }, 200); return; }
       if(state){
         disconnect = true;
         renderFooter();

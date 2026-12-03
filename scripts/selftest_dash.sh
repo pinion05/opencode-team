@@ -43,7 +43,11 @@ cd "$ROOT" || { echo "FAIL  repo root 로 이동" "$ROOT"; exit 1; }
 LVL=""
 http() {
   local path="$1" out="$2" line len=0
-  if ! { exec 9<>"/dev/tcp/127.0.0.1/$PORT"; } 2>/dev/null; then LVL="(연결 실패)"; : > "$out"; : > "$out.body"; return 0; fi
+  local tries=0
+  until { exec 9<>"/dev/tcp/127.0.0.1/$PORT"; } 2>/dev/null; do
+    tries=$((tries + 1)); [ $tries -lt 5 ] || { LVL="(연결 실패)"; : > "$out"; : > "$out.body"; return 0; }
+    sleep 0.1
+  done
   printf 'GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$path" >&9
   : > "$out"
   while IFS= read -r -t 3 line <&9; do

@@ -42,6 +42,19 @@ port_open() {
   return 1
 }
 
+port_listening() {
+  local hex
+  if [ -r /proc/net/tcp ]; then
+    hex="$(printf '%04X' "$1")"
+    awk -v p=":$hex" 'toupper($2) ~ p"$" && $4 == "0A" { f = 1 } END { exit f ? 0 : 1 }' /proc/net/tcp 2>/dev/null && return 0
+    return 1
+  fi
+  if command -v ss >/dev/null 2>&1; then ss -ltn 2>/dev/null | grep -q ":$1 " && return 0; return 1; fi
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null || return 1
+  exec 3>&- 2>/dev/null
+  return 0
+}
+
 build_state() {
   local w="$1"
   if [ -f "$SELF_DIR/dash-state.sh" ]; then
@@ -58,7 +71,7 @@ send_response() {
 
 read_request() {
   local line="" hdr
-  if IFS= read -r -t 2 line 2>/dev/null; then
+  if IFS= read -r -t 10 line 2>/dev/null; then
     while IFS= read -r -t 2 hdr 2>/dev/null; do
       hdr="${hdr%$'\r'}"
       [ -z "$hdr" ] && break
@@ -102,28 +115,20 @@ serve_loop() {
   local w="$1" port="$2" ncpid=0
   trap 'kill "$ncpid" 2>/dev/null; rm -rf "$FIFO_DIR"; rm -f "$w/dash.pid" "$w/dash.url"; exit 0' TERM INT
   mkfifo "$FIFO_DIR/req" "$FIFO_DIR/resp" 2>/dev/null
-  case "$NC_KIND" in
-    openbsd|busybox)
-      exec 4<>"$FIFO_DIR/resp"
-      if [ "$NC_KIND" = openbsd ]; then nc -k -l 127.0.0.1 "$port" -w 5 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null &
-      else nc -ll -p "$port" -w 5 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null & fi
-      ncpid=$!
-      exec 3< "$FIFO_DIR/req"
-      while :; do serve_client "$w" <&3 >&4 2>/dev/null || true; done
-      ;;
-    *)
-      while :; do
-        exec 4<>"$FIFO_DIR/resp"
-        nc -l -p "$port" -w 5 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null &
-        ncpid=$!
-        serve_client "$w" < "$FIFO_DIR/req" >&4 2>/dev/null
-        exec 4>&-
-        kill "$ncpid" 2>/dev/null
-        wait "$ncpid" 2>/dev/null || true
-        ncpid=0
-      done
-      ;;
-  esac
+  while :; do
+    exec 4<>"$FIFO_DIR/resp"
+    case "$NC_KIND" in
+      openbsd)     nc -l 127.0.0.1 "$port" -w 20 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null & ;;
+      traditional) nc -l -p "$port" -w 20 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null & ;;
+      busybox)     nc -l -p "$port" -w 20 < "$FIFO_DIR/resp" > "$FIFO_DIR/req" 2>/dev/null & ;;
+    esac
+    ncpid=$!
+    serve_client "$w" < "$FIFO_DIR/req" >&4 2>/dev/null
+    exec 4>&-
+    kill "$ncpid" 2>/dev/null
+    wait "$ncpid" 2>/dev/null || true
+    ncpid=0
+  done
   return 0
 }
 
@@ -240,7 +245,7 @@ serve)
   i=0
   while [ $i -lt 50 ]; do
     if ! kill -0 "$SERVE_PID" 2>/dev/null; then break; fi
-    if port_open "$PORT"; then ok=1; break; fi
+    if port_listening "$PORT"; then ok=1; break; fi
     sleep 0.1
     i=$((i + 1))
   done
