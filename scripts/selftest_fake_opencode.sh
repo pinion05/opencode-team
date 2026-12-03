@@ -22,12 +22,13 @@ bval() { local v; v="$(jget "$1" 2>/dev/null <<<"$body")" || { printf 'null'; re
 nmsg() { [ -f "$1/msgs.jsonl" ] && wc -l <"$1/msgs.jsonl" | tr -d ' ' || echo 0; }
 jsonarr() { [ -s "$1" ] || { printf '[]'; return; }; LC_ALL=C awk 'BEGIN { printf "[" } NR > 1 { printf ", " } { printf "%s", $0 } END { print "]" }' "$1"; }
 session_json() {
-  local d="$1" tm
+  local d="$1" tm tk="{}"
+  [ -f "$d/tokens" ] && tk="$(cat "$d/tokens")"
   tm=("created=$JMARK$(cat "$d/t_created")" "updated=$JMARK$(cat "$d/t_updated")")
   [ -f "$d/t_busy" ] && tm+=("busy=$JMARK$(cat "$d/t_busy")")
   [ -f "$d/t_idle" ] && tm+=("idle=$JMARK$(cat "$d/t_idle")")
   jobj "id=$(cat "$d/id")" "title=$JMARK$(cat "$d/title")" "parentID=$JMARK$(cat "$d/parentID")" "agent=$JMARK$(cat "$d/agent")" "model=$JMARK$(cat "$d/model")" \
-       "time=$JMARK$(jobj "${tm[@]}")" "tokens=$JMARK{}" "msgs=$JMARK$(jsonarr "$d/msgs.jsonl")" "active=$JMARK$([ "$(cat "$d/active")" = 1 ] && echo true || echo false)"
+       "time=$JMARK$(jobj "${tm[@]}")" "tokens=$JMARK$tk" "msgs=$JMARK$(jsonarr "$d/msgs.jsonl")" "active=$JMARK$([ "$(cat "$d/active")" = 1 ] && echo true || echo false)"
 }
 need_sess() { [ -d "$(sdir "${P[sessionID]:-}")" ] || { echo "HTTP 404 unknown session ${P[sessionID]:-}"; exit 1; }; }
 case "$op" in

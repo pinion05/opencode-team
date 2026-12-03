@@ -513,6 +513,9 @@ case "$cmd" in
     [ -z "${OPTS[--search]:-}" ] || args+=(--param "search=${OPTS[--search]}")
     listed="$(api session.list "${args[@]}" | jrun "$SESSIONS_AWK" "")" || listed=""
     [ -z "$listed" ] || printf '%s\n' "$listed"
+    if [ "$(printf '%s\n' "$listed" | grep -c .)" -ge "${OPTS[--limit]:-50}" ]; then
+      echo "[team.sh] 목록이 --limit ${OPTS[--limit]:-50} 에서 잘렸다(더 있을 수 있다) — 더 보려면 --limit 을 늘리세요" >&2
+    fi
     if [ -z "$listed" ] && [ -n "${OPTS[--parent]:-}" ] && ! api_try session.get --param "sessionID=$parent" >/dev/null 2>&1; then
       err "부모 세션 없음: $parent — 삭제됐거나 오타다(살아 있는 부모의 자식 0개와 구분)"
     fi

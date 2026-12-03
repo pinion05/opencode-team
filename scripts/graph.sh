@@ -379,6 +379,7 @@ for i in "${!N_ID[@]}"; do
         if [ "$missing" -gt 0 ] && ! has_opt "$opts" --allow-partial; then
           fail "$id: 입력 ${missing}/${M}개 없음(상위 워커 실패) — reduce 워커 $total개를 띄우지 않음(부분 진행은 --allow-partial)"; printf 'skip' > "$WORK/w/$id.skip"; COUNT[$id]=0; continue
         fi
+        if [ "${#AL[@]}" -eq 0 ]; then fail "$id: 집계할 항목이 없다(살아남은 입력 0 — 상위 워커 전부 실패)"; printf 'skip' > "$WORK/w/$id.skip"; COUNT[$id]=0; continue; fi
         if [ "$missing" -gt 0 ]; then total=$(( (${#AL[@]} + group - 1) / group )); COUNT[$id]=$total; fi
         BK=(); BP=()
         nal=${#AL[@]}

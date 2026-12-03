@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 2.2.1
+version: 2.2.2
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,

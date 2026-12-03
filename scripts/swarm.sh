@@ -258,7 +258,8 @@ $(cat "$f")
       el="$(sed -n 's/^state  : starting(\([0-9]*\)s .*/\1/p' <<<"$info")"
       if [ "$st" = running ] && [ -n "$el" ] && [ "$el" -ge 60 ]; then last="정지 의심(첫 토큰 ${el}s 대기 — team.sh stop $id 후 같은 세션에 재지시)"; nst=$((nst+1)); fi
       [ "$st" = running ] && nr=$((nr+1))
-      case "$last" in failed*|interrupted*) nf=$((nf+1));; succeeded*) no=$((no+1));; esac
+      if [ "$st" = idle ]; then case "$last" in failed*|interrupted*) nf=$((nf+1));; succeeded*) no=$((no+1));; esac
+      elif [[ "$last" == succeeded* || "$last" == failed* || "$last" == interrupted* ]]; then last="직전 실행: $last"; fi
       printf '%-32s %-8s %s | %s\n' "$id" "$st" "$title" "$last"
     done < <(printf '%s\n' "${ordered[@]:-}" | sort -n)
     missing="$(gaps "${ns[@]:-}")"
