@@ -63,7 +63,7 @@ $T say   "$W" "지금 진행률?"                          # 전송 + 완료 대
 $T whoami && $T siblings && $T send ses_형제 "[from 나] 3번 파일 문제 있음"
 ```
 
-**저가 모델 병렬 스웜은** 두 줄 - `chunks.txt` 한 줄이 워커 하나, 긴 문서는 파일 하나가 워커 하나:
+**저가 모델 병렬 스웜은** - `chunks.txt` 한 줄이 워커 하나, 긴 문서는 파일 하나가 워커 하나:
 
 ```bash
 S=~/.agents/skills/opencode-team/scripts/swarm.sh
@@ -93,7 +93,7 @@ $G plan g.spec && $G run g.spec --dash   # run 은 셸 도구의 background 로.
 
 - **추측이 아니라 측정** — 모든 주장에 실험 번호(E1~E14)가 붙고, 기록은 `references/experiments.md` 에 있다. "자식은 부모 모델을 상속한다"던 처음 서술은 측정 후 반대로 고쳤다.
 - **블라인드 테스트** — 스킬 §6만 읽은 서브에이전트가 지시 없이 형제를 찾아 메시지를 보냈고, 보고가 부모에게 돌아왔다.
-- **560개 회귀 검사** — 모델 호출 없이 약 2분(python·jq 불필요, 세션 의존 검사는 SKIP). `--full` 은 모델 호출 포함 3분. 실패 exit 1, 모델 한도 소진 exit 2.
+- **569개 회귀 검사** — 모델 호출 없이 약 2분(python·jq 불필요, 세션 의존 검사는 SKIP). `--full` 은 모델 호출 포함 3분. 실패 exit 1, 모델 한도 소진 exit 2.
 - **오트 테스팅 — 하루 17회차 실사용 검증.** 격리 도커에서 최신 `main` 으로 워커 3명 이상을 띄우고 8개 점검 포인트를 로테이션으로 통과시킨다. 판정은 세션 DB 의 `idle` `outcome` 으로. 17회차 중 성공 13 · 평균 962초 · 이 흐름이 스킬 버그 10건(#58~#64, #67, #70, #71)을 잡았다.
 
 **자주 틀리는 것들:**
@@ -111,7 +111,7 @@ $G plan g.spec && $G run g.spec --dash   # run 은 셸 도구의 background 로.
 
 <img src="assets/ch04.jpg" alt="모든 것이 한 블록 안에" width="100%">
 
-**폴더 하나가 전부**다. 자랑할 것은 **없는 것** 다섯 가지.
+**폴더 하나가 전부**다. 자랑할 것은 **없는 것** 네 가지와, 폴더 하나를 지우면 끝난다는 것.
 
 | | |
 |---|---|
@@ -167,7 +167,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 | [`scripts/dash.sh`](scripts/dash.sh) · `dash-state.sh` | `serve / snapshot / stop`, 상태 조립(그래프·스웜 공용) |
 | [`scripts/dash.html`](scripts/dash.html) · [`swarm-dash.html`](scripts/swarm-dash.html) | 자기완결 단일 HTML UI(외부 자산 없음) |
 | [`scripts/json.sh`](scripts/json.sh) · [`json.awk`](scripts/json.awk) | POSIX awk JSON 라이브러리(python·jq 불필요) |
-| [`scripts/selftest*.sh`](scripts/selftest.sh) | 회귀 - 기본 560검사(모델 호출 0, 약 2분) |
+| [`scripts/selftest*.sh`](scripts/selftest.sh) | 회귀 - 기본 569검사(모델 호출 0, 약 2분) |
 | [`references/`](references/) | `api.md` 치트시트 · `experiments.md` E1~E14 · `swarm-notes.md` 비용 실측 |
 
 **`json.sh` 계약** — stdin 으로 JSON 하나를 받는다. 빈 입력이면 조용히 exit 1, 잘못된 JSON 은 stderr 한 줄 + exit 2. `jget`(경로·`-s` 구분자) · `jlist` · `jcount` · `jhas` · `jtype` · `jtable` · `jrows` · `jjson` · `jobj` · `jrun`(awk 프로그램에 파싱된 트리를 넘긴다). 중복 키는 마지막 값, `\uXXXX` 는 서러게이트 쌍 포함 UTF-8 디코딩, 실행은 항상 `LC_ALL=C`.
@@ -177,7 +177,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 <img src="assets/ch06.jpg" alt="설치·갱신·제거의 순환" width="100%">
 
 ```bash
-bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본 560검사, 약 2분
+bash ~/.agents/skills/opencode-team/scripts/selftest.sh          # 기본 569검사, 약 2분
 bash ~/.agents/skills/opencode-team/scripts/selftest.sh --full    # 모델 호출 포함 (SELFTEST_MODEL)
 bash scripts/selftest.sh --keep                                   # 검사용 세션·임시 파일 보존
 ```
