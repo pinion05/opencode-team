@@ -90,7 +90,7 @@ footer .right{margin-left:auto;color:var(--g1)}
 (function(){
   "use strict";
   var $ = function(id){ return document.getElementById(id); };
-  var state = null;
+  var state = null, lastSig = null, donePolls = 0, pollTimer = null, stoppedAfterDone = false;
   var mode = "live";
   var fetchedAt = 0;
   var disconnect = false;
@@ -211,22 +211,23 @@ footer .right{margin-left:auto;color:var(--g1)}
     }
     for(var c2=0;c2<nodes.length;c2++){
       var nd2 = nodes[c2];
-      var mxd = 1, cls = [];
-      for(var c3=0;c3<nodes.length;c3++){ if(nodes[c3].depth === nd2.depth) cls.push(nodes[c3].id); }
-      mxd = Math.max(1, Math.min(8, nd2.workers.length));
+      var slots = Math.max(1, num(nd2.items), nd2.workers.length);
+      var mxd = Math.max(1, Math.min(8, slots));
+      var prev = (graph.ids && graph.ids[nd2.id] && graph.ids[nd2.id].sats) || [];
       for(var k=0;k<nd2.workers.length;k++){
         var wk = nd2.workers[k] || {};
-        var slot = k % Math.max(1, nd2.workers.length);
-        var ring = Math.floor(k / mxd);
-        var inRing = Math.min(mxd, nd2.workers.length - ring * mxd);
-        var ang = (slot % inRing) / inRing * TAU + wi * 0.37 + nd2.seed;
+        var kk = num(wk.k) || (k + 1);
+        var ring = Math.floor((kk - 1) / mxd);
+        var inRing = Math.max(1, Math.min(mxd, slots - ring * mxd));
+        var ang = (((kk - 1) % mxd) % inRing) / inRing * TAU + nd2.seed;
         var ringR = nd2.r + (W < 560 ? 6 : 8) + ring * (W < 560 ? 5 : 7);
+        var os = null;
+        for(var pi=0;pi<prev.length;pi++){ if(prev[pi].k === kk){ os = prev[pi]; break; } }
         nd2.sats.push({
           k: wk.k, session: str(wk.session), model: str(wk.model), ms: wk.ms,
           status: getWStatus(wk.status), ang: ang, ringR: ringR,
-          x: nd2.x + Math.cos(ang)*ringR, y: nd2.y + Math.sin(ang)*ringR
+          x: os ? os.x : nd2.x + Math.cos(ang)*ringR, y: os ? os.y : nd2.y + Math.sin(ang)*ringR
         });
-        wi++;
       }
     }
     graph.nodes = nodes; graph.ids = ids;
@@ -241,6 +242,13 @@ footer .right{margin-left:auto;color:var(--g1)}
   }
 
   var runSteps = 0;
+  var physSleep = false, lastWake = 0;
+  function wake(){ physSleep = false; lastWake = Date.now(); }
+  function maxVel(){
+    var m = 0, ns = graph.nodes;
+    for(var i=0;i<ns.length;i++){ m = Math.max(m, Math.abs(ns[i].vx || 0), Math.abs(ns[i].vy || 0)); }
+    return m;
+  }
 
   function physics(dt){
     var nodes = graph.nodes, n = nodes.length;
@@ -684,9 +692,10 @@ footer .right{margin-left:auto;color:var(--g1)}
     last = ts;
     var t = reduced ? 3.0 : (snapT + (ts - (last - dt*1000)) / 1000);
     t = reduced ? 3.0 : ts / 1000;
-    if(!reduced){
+    if(!reduced && !physSleep){
       var steps = 2;
       for(var si=0;si<steps;si++) physics(dt/steps);
+      if(!dragNode && Date.now() - lastWake > 2500 && maxVel() < 0.02) physSleep = true;
     }
     bgAcc += dt;
     if(lastBg < 0 || bgAcc > 0.055){ bgAcc = 0; drawBg(t); lastBg = t; }
@@ -749,10 +758,14 @@ footer .right{margin-left:auto;color:var(--g1)}
       banner.className = "banner on";
       banner.textContent = "서버 연결 끊김 — 마지막 상태";
       $("foot-left").textContent = "서버 연결 끊김 — 마지막 상태 · 재연결을 시도합니다";
+    } else if(stoppedAfterDone){
+      banner.className = "banner";
+      banner.textContent = "";
+      $("foot-left").textContent = "런 종료 — 마지막 상태(갱신 중지) · 서버는 잠시 뒤 종료됩니다";
     } else {
       banner.className = "banner";
       banner.textContent = "";
-      $("foot-left").textContent = "1초마다 갱신 · 서버는 런 종료 후 일정 시간 뒤 종료됩니다";
+      $("foot-left").textContent = "변화가 있을 때만 갱신(1초마다 확인) · 서버는 런 종료 후 일정 시간 뒤 종료됩니다";
     }
     $("foot-right").textContent = fetchedAt ? "마지막 응답 " + new Date(fetchedAt).toLocaleTimeString() : "";
   }
@@ -763,10 +776,27 @@ footer .right{margin-left:auto;color:var(--g1)}
     renderFooter();
   }
 
+  function graphSig(st){
+    if(!st || !st.nodes) return "";
+    var parts = [str(st.run) + ":" + str(st.status)];
+    for(var i=0;i<st.nodes.length;i++){
+      var n = st.nodes[i], ws = n.workers || [], w = [];
+      for(var k=0;k<ws.length;k++){ var x = ws[k] || {}; w.push(str(x.k) + "." + str(x.status)); }
+      parts.push([str(n.id), str(n.op), str(n.items), str(n.status), (n.inputs || []).join(",")].join("|") + "#" + w.join(","));
+    }
+    return parts.join("\n");
+  }
   function apply(st){
     if(!st || typeof st !== "object") return;
+    var sig = graphSig(st);
     state = st;
-    render();
+    renderHeader(state);
+    if(sig !== lastSig){ lastSig = sig; initGraph(state); wake(); }
+    renderFooter();
+    if(mode === "live"){
+      donePolls = (st.status === "running") ? 0 : donePolls + 1;
+      if(donePolls === 2 && pollTimer){ clearInterval(pollTimer); pollTimer = null; stoppedAfterDone = true; renderFooter(); }
+    }
   }
 
   function tick(){
@@ -857,7 +887,7 @@ footer .right{margin-left:auto;color:var(--g1)}
     var n = hitTest(p.x, p.y);
     if(!n) return;
     e.preventDefault();
-    dragNode = n; n.drag = true;
+    dragNode = n; n.drag = true; wake();
     dragNode._px = p.x; dragNode._py = p.y;
     fgCv.className = "drag";
   });
@@ -890,7 +920,7 @@ footer .right{margin-left:auto;color:var(--g1)}
     var now = Date.now();
     if(tapId && now < tapUntil && str(n.id) === tapId){ tapId = null; tapUntil = 0; hoverNode = null; hideTip(); return; }
     e.preventDefault();
-    dragNode = n; n.drag = true;
+    dragNode = n; n.drag = true; wake();
     dragNode._px = p.x; dragNode._py = p.y;
     hoverNode = n;
     showTip(n, p.x, p.y);
@@ -921,7 +951,7 @@ footer .right{margin-left:auto;color:var(--g1)}
     fgCv.width = Math.round(W*DPR); fgCv.height = Math.round(H*DPR);
     bgResize();
     lastBg = -1;
-    if(graph.nodes.length){ runSteps = reduced ? 200 : 0; if(reduced){ for(var i=0;i<120;i++) physics(1/60); } }
+    if(graph.nodes.length){ runSteps = reduced ? 200 : 0; if(reduced){ for(var i=0;i<120;i++) physics(1/60); } wake(); }
   }
 
   var rt = null;
@@ -944,7 +974,7 @@ footer .right{margin-left:auto;color:var(--g1)}
     renderFooter();
     setInterval(tick, 1000);
     poll();
-    setInterval(poll, 1000);
+    pollTimer = setInterval(poll, 1000);
   }
 
   function poll(){
