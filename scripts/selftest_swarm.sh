@@ -147,6 +147,15 @@ check "split: 비어 있지 않은 줄 전부 보존·순서 유지" "$(grep -c 
 src3="$work/doc3.md"; { for p in 1 2 3; do for i in $(seq 1 10); do printf 'para%d line %d\n' "$p" "$i"; done; echo; done; } | sed '$d' >"$src3"
 run "$SW" split "$src3" 3 "$work/out3"
 check "split: 문단 3개 → 문단 단위로 3등분" "$(for f in "$work/out3"/chunk_*.txt; do head -n 1 "$f" | cut -c1-5; done | paste -sd' ')" "para1 para2 para3"
+src111="$work/doc111.txt"; awk 'BEGIN { for (i = 0; i < 300; i++) { print "line " i; if (i % 7 == 0) print "" } }' >"$src111"
+run "$SW" split "$src111" 120 "$work/out111"
+check "split: 빈 줄 주기(7줄)가 조각 간격보다 길어도 내용이 충분하면 N 개 생성(#111)" "$(ls "$work/out111" | wc -l | tr -d ' ')" 120
+check "split: #111 rc 0" "$RC" 0
+check "split: #111 입력도 내용 보존·순서 유지(100개 넘을 때 sort -V)" "$(find "$work/out111" -name 'chunk_*.txt' | sort -V | xargs cat | grep . | md5sum)" "$(grep . "$src111" | md5sum)"
+check "split: N 개를 다 만들면 경고 없음(#111)" "$(tf "$(printf '%s' "$ERR" | grep -c '요청')")" False
+printf 'a\nb\n\n\nc\n' >"$work/short111.txt"; run "$SW" split "$work/short111.txt" 5 "$work/o111b"
+check "split: 비어 있지 않은 줄(3)이 N(5) 보다 적으면 그 수만 생성(#111)" "$(ls "$work/o111b" | wc -l | tr -d ' ')" 3
+has "split: 내용 줄이 N 보다 적으면 '요청 5개 중 3개만 생성' 경고(#111)" "요청 5개 중 3개만 생성 — 비어 있지 않은 줄이 3줄뿐" "$ERR"
 
 sid=ses_swarm_t1_1; pre='api session.prompt --param sessionID=ses_swarm_t1_1 '; n0="$(calls_n "$pre")"
 run FAKE_HANG_SEND="$sid" TEAM_TIMEOUT=0.5 "$T" send "$sid" x --id msg_r1

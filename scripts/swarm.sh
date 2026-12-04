@@ -4,7 +4,7 @@ usage() {
   cat <<'EOF'
 usage:
   swarm.sh models                                   프리셋(+무료) + 이름에 deepseek|flash 가 든 후보 목록
-  swarm.sh split <파일> <N> <outdir>                파일을 N 등분(빈 줄 경계 우선) → outdir/chunk_01.txt …
+  swarm.sh split <파일> <N> <outdir>                파일을 N 등분(빈 줄 경계 우선) → outdir/chunk_01.txt … (비어 있지 않은 줄이 N 보다 적으면 그 수만 + 경고)
   swarm.sh spawn <chunks.txt> [옵션]                발사. 한 줄 = "제목 :: 담당". 모델 라운드로빈, id 결정적(같은 tag = 멱등)
   swarm.sh spawn --chunk-dir <dir> --task "할 일" [옵션]
                                                     파일 1개 = 워커 1개. 내용을 프롬프트에 넣어 바로 투입(생성→투입→팬인)
@@ -128,18 +128,21 @@ case "$CMD" in
       function isblank(x) { return L[x] !~ /[^ \t\r]/ }
       END {
         if (NR == 0) exit 1
-        target = NR / N; b[1] = 1
+        for (i = 1; i <= NR; i++) if (!isblank(i)) R[++C] = i
+        req = N; if (N > C) N = C
+        if (N == 0) exit 1
+        target = C / N; c[1] = 0
         for (k = 2; k <= N; k++) {
-          e = int((k - 1) * target + 0.5); best = 0; bd = 7
+          e = int((k - 1) * target + 0.5); best = 0; bd = 7; hi = C - N + k - 1
           for (i = -6; i <= 6; i++) {
             x = e + i
-            if (x <= b[k - 1] || x > NR || !isblank(x)) continue
+            if (x <= c[k - 1] || x > hi || !isblank(R[x] + 1)) continue
             d = i < 0 ? -i : i
             if (d < bd) { bd = d; best = x }
           }
           if (best) e = best
-          if (e < b[k - 1] + 1) e = b[k - 1] + 1
-          b[k] = e
+          if (e < c[k - 1] + 1) e = c[k - 1] + 1
+          c[k] = e; b[k] = R[e] + 1
         }
         b[N + 1] = NR + 1; n = 0
         for (k = 1; k <= N; k++) {
@@ -152,6 +155,7 @@ case "$CMD" in
           close(f)
           printf "  %s  줄 %d-%d\n", f, s, t
         }
+        if (n < req) printf "[swarm.sh] ⚠ 요청 %d개 중 %d개만 생성 — 비어 있지 않은 줄이 %d줄뿐이다. spawn 은 실제 조각 수만 투입한다\n", req, n, C > "/dev/stderr"
         printf "%d chunks → %s\n", n, OUT
         exit n == 0
       }' "$SRC" || err "나눌 내용이 없습니다: $SRC"
