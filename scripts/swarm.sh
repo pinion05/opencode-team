@@ -105,7 +105,7 @@ parse() {
 all_models() { "${OC_BIN:-opencode}" models 2>/dev/null | grep -v '^$' || true; }
 preset_models() {
   local all m; all="$(all_models)"
-  for m in $("$T" model swarm 2>/dev/null); do grep -qxF -- "$m" <<<"$all" && printf '%s\n' "$m"; done
+  for m in $("$T" model swarm 2>/dev/null); do grep -qxF -- "${m%%#*}" <<<"$all" && printf '%s\n' "$m"; done
   return 0
 }
 blank() { [[ "$1" =~ ^[[:space:]]*$ ]]; }
@@ -124,7 +124,7 @@ case "$CMD" in
     echo "프리셋(기본):"; n=0; while IFS= read -r m; do [ -n "$m" ] && { echo "  $m"; n=$((n+1)); } done < <(preset_models)
     [ "$n" -gt 0 ] || echo "  (없음 — model.config 의 SWARM_MODELS 이 비어 있거나 설치된 모델이 없다. --models 로 지정)"
     echo "무료(model.config FREE_MODELS):"
-    for m in $("$T" model free 2>/dev/null); do grep -qxF -- "$m" <<<"$all" && echo "  $m"; done
+    for m in $("$T" model free 2>/dev/null); do grep -qxF -- "${m%%#*}" <<<"$all" && echo "  $m"; done
     echo "이름에 deepseek|flash 가 든 후보(유료 provider 포함 — --models 로 확인 후 지정):"
     grep -E -i 'deepseek|flash' <<<"$all" | sed 's/^/  /' ;;
   split)

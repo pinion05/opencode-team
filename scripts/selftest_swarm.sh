@@ -153,6 +153,13 @@ has "spawn: 근접 구분자 경고 문구(#118)" "구분자는 앞뒤 공백을
 has "spawn: 빈 담당 경고 문구(#118)" "담당이 비어 있다 — 제목만 발사한다: D :: " "$ERR"
 check "spawn: 경고만 하고 발사는 그대로(dry-run rc 0·세션 0·5개)(#118)" "$RC $(( $(sess_count) - n0 )) $(printf '%s\n' "$OUT" | grep -c '^--- #')" "0 0 5"
 has "spawn: 근접 구분자 줄은 종전대로 제목만 프롬프트(#118)" "담당: C :: — C ::" "$OUT"
+sk2="$work/skill2"; mkdir -p "$sk2/scripts" "$work/p123"; cp "$skill"/scripts/*.sh "$skill"/scripts/*.awk "$skill"/scripts/*.html "$sk2/scripts/" 2>/dev/null
+printf 'SWARM_MODELS="p/m1#low p/m2 p/nope#high"\n' >"$sk2/model.config"; printf 'a :: 일 A\nb :: 일 B\n' >"$work/p123/chunks.txt"
+run bash "$sk2/scripts/swarm.sh" models
+check "프리셋: #variant 값은 기본 id 로 존재를 확인하고 변형을 붙인 채로 둔다(#123)" "$(printf '%s\n' "$OUT" | sed -n '/^프리셋/,/^무료/p' | grep '^  ' | sed 's/^  //' | paste -sd' ')" "p/m1#low p/m2"
+run bash "$sk2/scripts/swarm.sh" spawn "$work/p123/chunks.txt" --tag p123 --parent ses_root --dry-run
+check "프리셋: --models 없는 spawn 은 살아남은 프리셋으로 발사한다(dry-run rc 0·2명)(#123)" "$RC $(printf '%s\n' "$OUT" | grep -c '^--- #')" "0 2"
+has "프리셋: 워커 1 의 모델 = p/m1#low(#123)" "[p/m1#low]" "$OUT"
 
 n0="$(sess_count)"
 while IFS=$'\t' read -r name cmd; do

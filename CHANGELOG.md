@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.13 — 2026-12-04
+
+- **#123** `swarm.sh` 프리셋 필터가 `#variant` 가 붙은 `SWARM_MODELS`(`provider/model#max`)을 "설치된 모델 없음"으로 걸러내던 것 — `opencode models` 출력(변형 접미사 없음)과 정확히 같은 줄인지로 비교해서. `--models` 없는 `spawn` 이 "SWARM_MODELS 이 비어 있거나 존재하지 않는다"로 죽고 `swarm.sh models` 도 "(없음)" 이었다. 기본 id(`#` 앞)로 존재를 확인하고 변형은 `team.sh new` 의 variant 검증에 맡긴다. `models` 의 FREE_MODELS 표시 줄도 같은 수정. 유닛 3개. 기본 635 pass · 1 fail(`model: swarm 2종 이상` — 개인 model.config 의 SWARM_MODELS 이 1종이라서, 기존 실패).
+- `--full` 은 모델 한도 소진(SELFTEST_MODEL·flash 프록시 모두)으로 못 돌렸다 — 모델 선택 필터만 바꾼 변경이라 기본 계층 + 실서버 발사로 확인.
+
 ## 2.2.12 — 2026-12-04
 
 - **#121** 부모가 턴을 끝낸 직후(약 1.5초)에 워커 보고가 닿으면 **idle 역전**이 생기는 것 — 깨어난 실행이 먼저 시작되고 이전 턴이 끝나며 내보내는 `idle` 이
