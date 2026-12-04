@@ -121,6 +121,13 @@ has "chunk-dir: 빈 파일 경고" "빈 파일" "$ERR"
 n0="$(sess_count)"
 run "$SW" spawn --chunk-dir "$d" --task "요약" --models p/m1 --parent ses_root --tag dry --dry-run
 check "dry-run: 세션 안 생김" "$(( $(sess_count) - n0 ))" 0; check "dry-run: exit 0" "$RC" 0; has "dry-run: 본문 출력" "둘째 내용" "$OUT"
+printf '%s\n' 'A :: alpha job' 'B:: beta job' 'C ::' 'D :: ' 'std::vector 정리' >"$work/near118.txt"
+n0="$(sess_count)"; run "$SW" spawn "$work/near118.txt" --tag near118 --models p/m1 --parent ses_root --dry-run
+check "spawn: 근접 구분자(B:: x·C ::)·빈 담당 → 경고 3건, 공백 없는 :: 는 제목이라 조용히(#118)" "$(printf '%s\n' "$ERR" | grep -c '⚠')" 3
+has "spawn: 근접 구분자 경고 문구(#118)" "구분자는 앞뒤 공백을 둔 ' :: ' 만 본다 — 이 줄은 제목만으로 발사한다(담당을 붙이려면 \"제목 :: 담당\"): B:: beta job" "$ERR"
+has "spawn: 빈 담당 경고 문구(#118)" "담당이 비어 있다 — 제목만 발사한다: D :: " "$ERR"
+check "spawn: 경고만 하고 발사는 그대로(dry-run rc 0·세션 0·5개)(#118)" "$RC $(( $(sess_count) - n0 )) $(printf '%s\n' "$OUT" | grep -c '^--- #')" "0 0 5"
+has "spawn: 근접 구분자 줄은 종전대로 제목만 프롬프트(#118)" "담당: C :: — C ::" "$OUT"
 
 n0="$(sess_count)"
 while IFS=$'\t' read -r name cmd; do

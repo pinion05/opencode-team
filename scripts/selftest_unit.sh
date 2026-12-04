@@ -124,6 +124,9 @@ check "read 본문: --tools 긴 input 은 160자에서 자름" "$(runout READ_AW
 ${pre}${jpre}$(printf '%s' "$y" | cut -c1-$((160 - ${#jpre})))"
 check "read 본문: 마지막 실행 중단 표시" "$(runout READ_AWK '[{"time": {"created": 1}, "type": "assistant", "content": [{"type": "text", "text": "x"}]}, {"time": {"created": 2}, "type": "idle", "outcome": "interrupted"}]' last 1 0)" $'0|--- assistant\nx\n[last run: interrupted]'
 check "read 본문: 마지막 실행 실패 사유" "$(runout READ_AWK '[{"time": {"created": 2}, "type": "idle", "outcome": "failed", "error": {"type": "ProviderError", "message": "boom"}}]' all 1 0)" $'0|[last run: failed — ProviderError: boom]'
+syn='[{"time": {"created": 1}, "type": "user", "text": "q"}, {"time": {"created": 2}, "type": "synthetic", "description": "참고-분석", "text": "통지 N1"}, {"time": {"created": 3}, "type": "assistant", "content": [{"type": "text", "text": "대기"}]}, {"time": {"created": 4}, "type": "synthetic", "text": "통지 N2"}, {"time": {"created": 5}, "type": "assistant", "content": [{"type": "text", "text": "계속"}]}]'
+check "read 본문: --all 은 synthetic 통지를 [라벨] 원문 으로 순서대로 찍음(#119)" "$(runout READ_AWK "$syn" all 1 0)" $'0|--- user\nq\n--- synthetic\n[참고-분석] 통지 N1\n--- assistant\n대기\n--- synthetic\n통지 N2\n--- assistant\n계속'
+check "read 본문: --last N 은 assistant 만 고른다 — synthetic 은 안 끼고 개수도 안 센다(#119)" "$(runout READ_AWK "$syn" last 2 0)" $'0|--- assistant\n대기\n--- assistant\n계속'
 check "info 본문: busy + tokens 0 → starting(경과 초, 교착 단정 없음 #80)" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10000}, "tokens": {}}' 13000 | sed -n 's/^state  : //p')" 'starting(3s · 첫 토큰 대기 — 수십 초 넘으면 #51 교착 의심)'
 check "info 본문: tokens 있으면 running" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10}, "tokens": {"input": 5}}' 20000 | sed -n 's/^state  : //p')" 'running'
 check "info 본문: idle" "$(runout INFO_AWK '{"id": "ses_i", "time": {"busy": 10, "idle": 11}, "tokens": {}}' 20000 | sed -n 's/^state  : //p')" 'idle'

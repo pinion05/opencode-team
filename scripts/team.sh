@@ -10,7 +10,7 @@ usage: team.sh <command> [args]
   notify   <ses_id> "<텍스트>" [--label "짧은라벨"] [--no-resume]            synthetic 통지 (사용자가 안 친 user-role 메시지)
   say      <ses_id> "<텍스트>" [--timeout 180] [--queue]                    send + wait + 응답 출력 (동기 질의; --queue 는 현재 실행이 끝난 뒤)
   wait     <ses_id> [--timeout 180]                                          idle 될 때까지 블록 → running/idle
-  read     <ses_id> [--last N] [--all] [--tools]                             응답 읽기 (기본: 마지막 assistant 텍스트)
+  read     <ses_id> [--last N] [--all] [--tools]                             응답 읽기 (기본: 마지막 assistant 텍스트 · --all 은 notify 통지도 [라벨] 원문 으로)
   inbox    <ses_id>                                                           아직 전달 안 된 항목
   cancel   <ses_id> <msg_id>                                                  inbox 항목 취소
   ls       [--parent ses_...] [--roots] [--search 텍스트] [--limit N]        자식(기본: 내 자식, 세션 밖이면 루트) 목록
@@ -210,6 +210,7 @@ BEGIN {
     for (i = 1; i <= n; i++) {
         m = IDX[i]; tv = sval(jc1(m, "type"), "")
         if (tv == "user") { no++; ROLE[no] = "user"; TXT[no] = sval(jc1(m, "text"), "") }
+        else if (tv == "synthetic") { ds = sval(jc1(m, "description"), ""); no++; ROLE[no] = "synthetic"; TXT[no] = (vis(ds) ? "[" stripws(ds) "] " : "") stripws(sval(jc1(m, "text"), "")) }
         else if (tv == "assistant") {
             parts = 0; c = jc1(m, "content")
             if (c >= 0 && NT[c] == "array") for (p = 1; p <= NN[c]; p++) {

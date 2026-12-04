@@ -19,7 +19,7 @@ usage:
   swarm.sh status <tag> [--parent ses_…] [--allow-empty]  워커별 상태(미투입 감지) + 집계(없음·실패 포함). 워커 0개면 exit 1
 발사는 워커별로 격리: 하나가 실패해도 나머지는 진행하고 끝에 "발사 N/M" 과 실패 목록을 찍는다(실패 시 exit 1).
 같은 tag 재실행은 이미 투입된 워커를 건너뛰고(깨우지 않음) 빠진 것만 채운다. 응답 없음(30s)은 team.sh send 가 --id 로 1회 재시도.
-chunks.txt: 한 줄에 "제목 :: 담당 내용". '# 으로 시작하는 줄은 무시. 워커는 새 컨텍스트라 배경은 한 줄에 다 실는다.
+chunks.txt: 한 줄에 "제목 :: 담당 내용"(구분자 ' :: ' 는 앞뒤 공백 필수. ' :: ' 가 없는 줄은 제목만으로 발사). '# 으로 시작하는 줄은 무시. 워커는 새 컨텍스트라 배경은 한 줄에 다 실는다.
 EOF
   exit 1
 }
@@ -186,7 +186,9 @@ case "$CMD" in
       while IFS= read -r line || [ -n "$line" ]; do
         blank "$line" || [[ "$line" =~ ^[[:space:]]*# ]] && continue
         if [[ "$line" == *" :: "* ]]; then ITEMS+=("$line"); TITLES+=("${line%% :: *}"); BODIES+=("${line#* :: }")
-        else ITEMS+=("$line"); TITLES+=("${line:0:30}"); BODIES+=("$line"); fi
+          blank "${line#* :: }" && echo "[swarm.sh] ⚠ 담당이 비어 있다 — 제목만 발사한다: $line" >&2
+        else ITEMS+=("$line"); TITLES+=("${line:0:30}"); BODIES+=("$line")
+          [[ "$line" != *":: "* && "$line" != *" ::"* ]] || echo "[swarm.sh] ⚠ 구분자는 앞뒤 공백을 둔 ' :: ' 만 본다 — 이 줄은 제목만으로 발사한다(담당을 붙이려면 \"제목 :: 담당\"): $line" >&2; fi
       done < <(tr -d '\r' <"$FILE")
     fi
     [ ${#ITEMS[@]} -ge 1 ] || err "청크가 없습니다: ${FILE:-$CDIR}"
