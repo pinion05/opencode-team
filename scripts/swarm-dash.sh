@@ -3,7 +3,7 @@
 usage() {
   cat <<'EOF'
 usage:
-  swarm-dash.sh plan <work_dir> <tag> <parent> <N> <label> <titles.txt>   swarm.sh spawn --dash 의 대시보드 조각: plan.json(mode=swarm, 노드 1 = 태그) + w/<tag>.<n>.title.
+  swarm-dash.sh plan <work_dir> <tag> <parent> <N> <label> <titles.txt>   swarm.sh spawn 의 대시보드 조각: plan.json(mode=swarm, 노드 1 = 태그) + w/<tag>.<n>.title.
                                                                           같은 work_dir 의 옛 조각·done·갱신기를 지우고 시작한다
   swarm-dash.sh refresh <work_dir>                                       1.5초마다 team.sh ls --parent <parent> --search "[<tag>] #" 로 워커(세션 id = ses_swarm_<tag>_<n>)를
                                                                           w/<tag>.<n>.st|sid|model|title|t0|ms|tok 에 옮긴다. t0 = 세션 생성 시각, ms = 종료-생성(ms).

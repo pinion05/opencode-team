@@ -11,10 +11,11 @@ usage:
       --models a,b        (기본: model.config 의 SWARM_MODELS 중 존재하는 것)   --agent general|explore   --background "한 줄"
       --method "경로·명령"  --cap 15 (출력 줄 캡)   --verdict (정상/이상 판정 요구)   --tag NAME
       --parent ses_…       (기본: 내 세션)         --dry-run (프롬프트만 출력)
-      --dash[=PORT]        대시보드(스웜 전용 화면 swarm-dash.html: 메인에서 뻗는 가로 막대 = 워커 실행 시간, 끝나면 메인으로 합쳐짐) 띄움.
+      --dash[=PORT]        대시보드(스웜 전용 화면 swarm-dash.html: 메인에서 뻗는 가로 막대 = 워커 실행 시간, 끝나면 메인으로 합쳐짐) 띄움 — 기본.
                            기본 4787(점유 시 +1), stdout 첫 줄에 주소. --dash-linger S(기본 600) = 다 끝난 뒤 서버가 더 사는 시간.
                            work_dir = ${TMPDIR:-/tmp}/opencode-swarm/<tag> (종료: dash.sh stop <work_dir>). nc 가 없으면 서버는 생략하고
                            모든 워커가 끝날 때 <work_dir>/dashboard.html 스냅샷만 남긴다
+      --no-dash            대시보드를 띄우지 않는다(서버·스냅샷·stdout 첫 줄 없음). --dry-run 은 원래 띄우지 않는다
       --title "제목" --ext txt                      (--chunk-dir 전용: 워커 제목 앞부분, 확장자 필터)
   swarm.sh status <tag> [--parent ses_…] [--allow-empty]  워커별 상태(미투입 감지) + 집계(없음·실패 포함). 워커 0개면 exit 1
 발사는 워커별로 격리: 하나가 실패해도 나머지는 진행하고 끝에 "발사 N/M" 과 실패 목록을 찍는다(실패 시 exit 1).
@@ -36,7 +37,7 @@ CMD="$1"; shift
 
 MODELS=(); AGENT=general; BG=""; METHOD=""; CAP=15; VERDICT=0; TAG=""; PARENT="${OPENCODE_SESSION_ID:-}"; DRY=0; FILE=""
 CDIR=""; TASK=""; PREFIX=""; EXT=""; AE=0
-DASH=0; DPORT=4787; DLINGER=600
+DASH=1; DPORT=4787; DLINGER=600
 DASH_SH="$(cd "$(dirname "$0")" && pwd)/dash.sh"; SWD_SH="$(cd "$(dirname "$0")" && pwd)/swarm-dash.sh"
 dash_start() {
   local i url="" label="" t=()
@@ -59,7 +60,11 @@ dash_start() {
     url="$(head -n 1 "$SW_WORK/dash.url")"
     printf '[swarm.sh] 대시보드 %s — 이 주소를 사용자에게 그대로 전달하세요(브라우저는 열지 않습니다). 런 종료 후 %s초 뒤 서버는 스스로 종료됩니다.\n' "$url" "$DLINGER"
   else
-    printf '[swarm.sh] nc 가 없어 라이브 대시보드는 생략 — 모든 워커가 끝나면 정적 스냅샷이 저장된다: %s/dashboard.html\n' "$SW_WORK"
+    if ! command -v nc >/dev/null 2>&1; then
+      printf '[swarm.sh] nc 가 없어 라이브 대시보드는 생략 — 모든 워커가 끝나면 정적 스냅샷이 저장된다: %s/dashboard.html\n' "$SW_WORK"
+    else
+      printf '[swarm.sh] 대시보드를 띄우지 못했다(포트 4787~4806 점유?) — 발사는 계속된다. --dash=PORT 로 지정하거나 --no-dash 로 끈다\n' >&2
+    fi
   fi
   return 0
 }
@@ -84,6 +89,7 @@ parse() {
       --ext) need "$2" "$1"; EXT="$2"; shift 2;;
       --dry-run) DRY=1; shift;;
       --dash) DASH=1; if [[ "${2:-}" =~ ^[0-9]+$ ]]; then DPORT="$2"; shift; fi; shift;;
+      --no-dash) DASH=0; shift;;
       --dash-linger) need "$2" "$1"; [[ "$2" =~ ^[0-9]+$ ]] || err "--dash-linger 는 정수 초"; DLINGER="$2"; shift 2;;
       --allow-empty) AE=1; shift;;
       -*) err "unknown flag $1";;

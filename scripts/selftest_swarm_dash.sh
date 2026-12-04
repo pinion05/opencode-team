@@ -74,6 +74,9 @@ check "dry-run + --dash=4799 는 exit 0" "$rc" "0"
 check "dry-run 은 프롬프트 3개" "$(grep -c "담당:" "$W/d.out")" "3"
 grep -q "대시보드" "$W/d.out" && bad "dry-run 은 대시보드를 띄우지 않음" "stdout 에 주소" || ok "dry-run 은 대시보드를 띄우지 않음"
 ( cd "$W" && bash "$S/swarm.sh" spawn chunks.txt --tag "$TE" --parent ses_me --models p/m1 --dry-run --dash --dash-linger abc >/dev/null 2> "$W/l.err" ); grep -q "정수 초" "$W/l.err" && ok "--dash-linger 는 정수 초만" || bad "--dash-linger 는 정수 초만" "$(head -c 120 "$W/l.err")"
+( cd "$W" && bash "$S/swarm.sh" spawn chunks.txt --tag "$TE" --parent ses_me --models p/m1 --dry-run --no-dash > "$W/nd.out" 2>&1 ); rc=$?
+check "--no-dash + --dry-run 은 exit 0" "$rc" "0"
+grep -q "대시보드" "$W/nd.out" && bad "--no-dash 는 대시보드를 안 띄운다" "stdout 에 주소" || ok "--no-dash 는 대시보드를 안 띄운다"
 
 if [ -z "$NCM" ]; then
   skip "spawn --dash 서버 검사(1~3)" "nc 없음 → 스웜은 스냅샷 경로"
@@ -110,6 +113,21 @@ kill -0 "$gp" 2>/dev/null && bad "갱신기는 done 뒤 종료" "살아 있음" 
 sleep 5
 if ( exec 3<>"/dev/tcp/127.0.0.1/$P1" ) 2>/dev/null; then exec 3<&- 3>&- 2>/dev/null; bad "linger(4초) 뒤 서버 자동 종료" "포트 still 열림"; bash "$S/dash.sh" stop "$A" >/dev/null 2>&1; else ok "linger(4초) 뒤 서버 자동 종료"; fi
 [ ! -f "$A/dash.pid" ] && [ ! -f "$A/dash.url" ] && ok "자동 종료 후 dash.pid·dash.url 삭제" || bad "자동 종료 후 dash.pid·dash.url 삭제" "남음"
+
+echo "== 1b. --dash 없이도 기본으로 대시보드 · --no-dash 는 안 띄움 =="
+newstate; NB="$WKROOT/${TG}n"; rm -rf "$NB"
+SPAWN --tag "${TG}n" --dash-linger 4 > "$W/n1.out" 2> "$W/n1.err"; rc=$?
+check "flags 없이 spawn rc" "$rc" "0"
+case "$(head -n 1 "$W/n1.out")" in "[swarm.sh] 대시보드 http://localhost:"*"/ — 이 주소를 사용자에게 그대로 전달하세요(브라우저는 열지 않습니다)"*) ok "기본값: 첫 줄 = 대시보드 주소 + 전달 지시";; *) bad "기본값: 첫 줄 = 대시보드 주소 + 전달 지시" "[$(head -n 1 "$W/n1.out")] $(head -c 200 "$W/n1.err")";; esac
+wait_done "$NB" && ok "기본값: done 까지 진행" || bad "기본값: done 까지 진행" "timeout"
+bash "$S/dash.sh" stop "$NB" >/dev/null 2>&1; rm -rf "$NB"
+newstate; NC2="$WKROOT/${TG}x"; rm -rf "$NC2"
+SPAWN --tag "${TG}x" --no-dash --dash-linger 4 > "$W/n2.out" 2> "$W/n2.err"; rc=$?
+check "--no-dash spawn rc" "$rc" "0"
+grep -q '대시보드' "$W/n2.out" && bad "--no-dash: stdout 에 대시보드 없음" "[$(head -n 1 "$W/n2.out")]" || ok "--no-dash: stdout 에 대시보드 없음"
+[ -d "$NC2" ] && bad "--no-dash: 작업 디렉터리 안 만듦" "$NC2" || ok "--no-dash: 작업 디렉터리 안 만듦"
+[ -f "$NC2/dashboard.html" ] && bad "--no-dash: 스냅샷도 안 남김" "$NC2/dashboard.html" || ok "--no-dash: 스냅샷도 안 남김"
+rm -rf "$NC2"
 
 echo "== 2. --dash=PORT 형 · 같은 tag 재실행은 옛 조각을 지우고 서버를 재사용 · stop 은 갱신기도 끈다 =="
 newstate; B="$WKROOT/$TB"; rm -rf "$B"; P2=$(( (RANDOM % 1500) + 4200 ))

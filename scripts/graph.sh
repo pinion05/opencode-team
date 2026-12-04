@@ -9,7 +9,8 @@ usage:
     --cap N(기본 15, 워커 출력 줄 수 상한)  --models a,b  --agent general|explore  --max-parallel K(기본 25)
     --timeout S(기본 300, 워커 1개를 기다리는 한도 — 전체 시간은 노드·웨이브 수만큼 곱해진다)
     --keep(워커 세션을 안 지움. 기본은 완료 즉시 삭제 — 끝낸 워커에 사후 info/read/say 하려면 필요)  --quiet(최종 출력 대신 파일 경로만)  --work <dir>  --run-id NAME(기본: 시각_pid)
-    --dash[=PORT]                 run 진행을 노드 그래프로 로컬 HTTP 서버에 띄운다(기본 포트 4787, 점유 시 +1)
+    --no-dash                     대시보드를 띄우지 않는다(stdout 첫 줄 없음). 기본은 띄운다
+    --dash[=PORT]                 기본값과 같다(호환용). 포트 지정: --dash=4800 (기본 4787, 점유 시 +1)
     --dash-linger S               런 종료 후 대시보드 서버가 살아 있을 초(기본 600)
 spec: 한 줄에 <id> = <op> <입력…> "<지시>" [옵션]. 위에서부터 실행되므로 입력 노드가 먼저 와야 한다(전방 참조·순환 거절).
   split <파일> <N>        파일을 N 등분(빈 줄 경계) → 항목 N개      lines <파일>   비어 있지 않은 줄 = 항목(# 시작 줄 제외)
@@ -41,7 +42,7 @@ need() { [ -n "${1:-}" ] || err "$2 에 값이 필요합니다"; }
 CMD="$1"; shift
 [ "$CMD" = run ] || [ "$CMD" = plan ] || usage
 CAP=15; MODELS=""; AGENT=general; MAXP=25; TIMEOUT=300; KEEP=0; QUIET=0; WORK=""; SPEC=""; RID=""
-DASH=0; DPORT=4787; DLINGER=600
+DASH=1; DPORT=4787; DLINGER=600
 pre=(); for a in "$@"; do case "$a" in --*=*) pre+=("${a%%=*}" "${a#*=}");; *) pre+=("$a");; esac; done; set -- "${pre[@]}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -50,6 +51,7 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1; shift;; --quiet) QUIET=1; shift;; --work) need "${2:-}" "$1"; WORK="$2"; shift 2;;
     --run-id) need "${2:-}" "$1"; RID="$2"; shift 2;; --) shift; break;;
     --dash) DASH=1; if [ -n "${2:-}" ] && [[ "$2" =~ ^[0-9]+$ ]]; then DPORT="$2"; shift; fi; shift;;
+    --no-dash) DASH=0; shift;;
     --dash-linger) need "${2:-}" "$1"; DLINGER="$2"; shift 2;;
     -*) err "unknown flag $1";; *) SPEC="$1"; shift;;
   esac
@@ -328,6 +330,7 @@ if [ "$CMD" = run ] && [ "$DASH" = 1 ]; then
       printf '%s\n' "[graph.sh] nc 가 없어 라이브 대시보드를 띄우지 못했다 — 종료 후 스냅샷: $WORK/dashboard.html (이 경로를 사용자에게 전달하세요)"
     else
       DASH_URL=""
+      printf '%s\n' "[graph.sh] 대시보드를 띄우지 못했다(포트 4787~4806 점유?) — 런은 계속된다. --dash=PORT 로 지정하거나 --no-dash 로 끈다" >&2
     fi
   fi
 fi

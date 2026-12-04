@@ -74,14 +74,14 @@ $S split 문서.md 10 chunks/ && $S spawn --chunk-dir chunks --task "5줄 요약
 # 팬아웃/팬인 조합: 스펙 한 줄 = 노드. 워커는 루트라 중간 보고가 메인에 안 오고, 메인은 최종 출력 1번만 본다
 G=~/.agents/skills/opencode-team/scripts/graph.sh
 printf 'c = split README.md 10\ns = map c "3줄로 요약" --cap 3\nm = reduce s "5개씩 묶기" --group 5\nf = reduce m "최종 10줄"\n' > g.spec
-$G plan g.spec && $G run g.spec --dash   # run 은 셸 도구의 background 로. 첫 줄의 대시보드 주소를 사용자에게 전달
+$G plan g.spec && $G run g.spec          # run 은 셸 도구의 background 로. 첫 줄의 대시보드 주소를 사용자에게 전달
 ```
 
-**대시보드** — `--dash` 는 브라우저를 열지 않고, stdout 첫 줄의 주소를 사용자에게 전달하면 된다. 상태는 색이 아니라 모양으로 구분하고(대기 점선/실행 펄스/완료 채움+✓/실패 ✕/건너뜀 흐림), 노드는 드래그할 수 있다. 서버는 런 종료 후 잠시(기본 600초) 뒤 스스로 종료하며, nc 가 없으면 종료 후 정적 스냅샷을 남긴다.
+**대시보드** — `run`·`spawn` 은 기본으로 대시보드를 띄운다(`--no-dash` 로 끔). 브라우저를 열지 않고, stdout 첫 줄의 주소를 사용자에게 전달하면 된다. 상태는 색이 아니라 모양으로 구분하고(대기 점선/실행 펄스/완료 채움+✓/실패 ✕/건너뜀 흐림), 노드는 드래그할 수 있다. 서버는 런 종료 후 잠시(기본 600초) 뒤 스스로 종료하며, nc 가 없으면 종료 후 정적 스냅샷을 남긴다.
 
 <img src="assets/dash-graph.png" alt="그래프 대시보드: 입력 노드(큰 원) 둘레에 워커 위성, 분기→합류 노드가 중력으로 모임. 실행·완료·실패·대기는 모양으로 구분" width="100%">
 
-**스웜 대시보드** — `spawn … --dash` 는 스웜 전용 화면(`swarm-dash.html`). 메인(핵)에서 워커마다 가로 막대가 뻗고, 막대 길이가 **워커 실행 시간에 비례**한다(공통 눈금 0·15s·30s·1m·2m·5m·10m). 끝난 워커는 메인으로 합쳐지고(`도착/N`), 실패는 ✕ 로 제자리에 남는다. 계약은 그래프와 같고 스냅샷은 `${TMPDIR:-/tmp}/opencode-swarm/<tag>/dashboard.html`.
+**스웜 대시보드** — `spawn` 은 스웜 전용 화면(`swarm-dash.html`)을 쓴다. 메인(핵)에서 워커마다 가로 막대가 뻗고, 막대 길이가 **워커 실행 시간에 비례**한다(공통 눈금 0·15s·30s·1m·2m·5m·10m). 끝난 워커는 메인으로 합쳐지고(`도착/N`), 실패는 ✕ 로 제자리에 남는다. 계약은 그래프와 같고 스냅샷은 `${TMPDIR:-/tmp}/opencode-swarm/<tag>/dashboard.html`.
 
 <img src="assets/dash-swarm.png" alt="스웜 대시보드: 왼쪽 메인에서 워커마다 가로 막대가 뻗고, 끝난 워커는 메인으로 도착(6/12). 실행 중 막대는 길어지고 실패는 ✕" width="100%">
 
@@ -116,7 +116,7 @@ $G plan g.spec && $G run g.spec --dash   # run 은 셸 도구의 background 로.
 | | |
 |---|---|
 | **설치되는 프로그램 0** | `git clone` 이 전부. `opencode` CLI + bash·awk·coreutils. npm·pip·python·jq·curl 없음. `nc` 는 선택(없으면 스냅샷). |
-| **백그라운드 데몬 0** | 상시 프로세스 없음. `--dash` 서버도 linger 뒤 스스로 종료된다. |
+| **백그라운드 데몬 0** | 상시 프로세스 없음. 대시보드 서버도 linger 뒤 스스로 종료된다. |
 | **hook 0** | OpenCode 플러그인 hook 을 하나도 등록하지 않는다. |
 | **매턴 프롬프트 오염 0** | 도구를 추가하지 않는다. 본문은 호출될 때만 로드. 상시 비용은 스킬 목록 설명뿐. |
 | **폴더 제거 = 완벽 제거** | 상태를 바깥에 쓰지 않는다. `rm -rf` 하면 끝. |
@@ -147,8 +147,8 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 
 | | 언제 | 핵심 |
 |---|---|---|
-| **A. 병렬 스웜** | 독립 청크 5~20개 | 저가 모델 2종 혼합, `spawn`(실패 격리·빠진 것만 재실행), `status` 의 `failed` 재스폰, `--dash` |
-| **H. 팬인/팬아웃 그래프** | 계층 집계·분기→합류 | `split/lines/file` → `map` → `reduce --group`. 워커는 루트, 메인은 최종 출력만. `--dash` |
+| **A. 병렬 스웜** | 독립 청크 5~20개 | 저가 모델 2종 혼합, `spawn`(실패 격리·빠진 것만 재실행), `status` 의 `failed` 재스폰, 기본 대시보드 |
+| **H. 팬인/팬아웃 그래프** | 계층 집계·분기→합류 | `split/lines/file` → `map` → `reduce --group`. 워커는 루트, 메인은 최종 출력만. 기본 대시보드 |
 | **B. 질의응답** | 실행 중인 워커에게 | `say` - 도구 호출 직후 답하고 원래 작업 계속 |
 | **C. 핸드오프** | A 끝 → B 로 | A 결과를 요약해 `send` |
 | **D. 브로드캐스트** | 전원 공지 | `notify` - 깨어난 수만큼 토큰 든다 |
@@ -162,7 +162,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 |---|---|
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / cancel / ls / whoami / siblings / info / jobs / stop / kill / model` |
-| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir`, `--dash` |
+| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir`, `--no-dash` |
 | [`scripts/graph.sh`](scripts/graph.sh) | `plan / run` - 팬아웃/팬인 스펙 실행기 |
 | [`scripts/dash.sh`](scripts/dash.sh) · `dash-state.sh` | `serve / snapshot / stop`, 상태 조립(그래프·스웜 공용) |
 | [`scripts/dash.html`](scripts/dash.html) · [`swarm-dash.html`](scripts/swarm-dash.html) | 자기완결 단일 HTML UI(외부 자산 없음) |
