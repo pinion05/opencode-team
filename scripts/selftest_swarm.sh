@@ -100,6 +100,31 @@ run "$SW" status stall --parent ses_root
 check "status: 첫 토큰 100s 대기는 대량 스웜의 느린 시작 — 정지 의심 아님(#100)" "$(tf "$(printf '%s' "$OUT" | grep -c 'ses_swarm_slow_1 .*미투입')") $(tf "$(printf '%s' "$OUT" | grep -c 'ses_swarm_slow_1 .*정지 의심')") $(tf "$(printf '%s' "$OUT" | grep -c '정지 의심 1$')")" "True False True"
 run "$SW" status t4 --parent ses_root
 check "status: 멈춘 워커 없으면 정지 의심 0(#87)" "$(tf "$(printf '%s' "$OUT" | grep -c '정지 의심 0$')")" "True"
+run "$SW" wait t4 --parent ses_root
+check "wait: 미투입만 남은 tag 는 바로 exit 0" "$RC" 0; has "wait: 마지막 status 표를 출력" "미투입 1" "$OUT"
+run "$SW" wait nosuch --parent ses_root
+check "wait: 워커 0개 tag → exit 1" "$RC" 1
+wmsg() { grep -v '"type": "assistant"\|"type": "idle"' "$state/sessions/$1/msgs.jsonl" >"$state/sessions/$1/m" || true; mv "$state/sessions/$1/m" "$state/sessions/$1/msgs.jsonl"; }
+wdone() {
+  local d="$state/sessions/$1" k a b; k=$(( $(wc -l <"$d/msgs.jsonl") + 1 )); a="$(jobj "type=text" "text=ACK")"; b="$(jobj "created=$JMARK$k")"
+  printf '%s\n' "$(jobj "id=w$k" "type=assistant" "content=$JMARK[$a]" "time=$JMARK$b")" >>"$d/msgs.jsonl"
+  printf '%s\n' "$(jobj "id=i$k" "type=idle" "outcome=succeeded" "time=$JMARK$(jobj "created=$JMARK$((k + 1))")")" >>"$d/msgs.jsonl"
+  printf '%s' "$(( $(cat "$d/t_busy" 2>/dev/null || echo 0) + 1 ))" >"$d/t_idle"
+}
+run "${base[@]}" --tag t5
+wmsg ses_swarm_t5_2; printf '%s' "$(date +%s%3N)" >"$state/sessions/ses_swarm_t5_2/t_busy"
+wmsg ses_swarm_t5_3; printf '7' >"$state/sessions/ses_swarm_t5_3/t_idle"
+( OC_BIN="$fake" FAKE_STATE="$state" "$SW" wait t5 --parent ses_root --timeout 60 >"$work/w.out" 2>"$work/w.err"; echo $? >"$work/w.rc" ) &
+sleep 3
+check "wait: 실행 중·시작 대기가 있으면 블록(#121)" "$([ -f "$work/w.rc" ] && echo 1 || echo 0)" 0
+wdone ses_swarm_t5_2; wdone ses_swarm_t5_3; wait $!
+check "wait: 전원 종료까지 블록 후 exit 0(#121)" "$(cat "$work/w.rc")" 0; has "wait: 종료 뒤 성공 3" "성공 3" "$(cat "$work/w.out")"
+wmsg ses_swarm_t5_2; printf '%s' "$(date +%s%3N)" >"$state/sessions/ses_swarm_t5_2/t_busy"; rm -f "$state/sessions/ses_swarm_t5_2/t_idle"
+run "$SW" wait t5 --parent ses_root --timeout 1
+check "wait: 남은 워커가 있으면 exit 124" "$RC" 124; has "wait: 타임아웃 사유에 실행 중 수" "timeout after 1s — 실행 중 1개" "$ERR"; has "wait: 타임아웃에도 status 표" "워커 3개" "$OUT"
+wdone ses_swarm_t5_2
+run "$SW" wait t5 --timeout 0 --parent ses_root
+has "wait: --timeout 은 1 이상의 정수" "1 이상의 정수" "$ERR"
 for i in $(seq 1 101); do printf 'T%d :: do thing %d\n' $i $i; done >"$work/big.txt"
 run "$SW" spawn "$work/big.txt" --tag big --models p/m1 --parent ses_root --no-dash
 has "status: 101 워커 발사(#72)" "발사 101/101" "$ERR"

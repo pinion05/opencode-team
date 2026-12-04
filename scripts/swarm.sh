@@ -20,6 +20,8 @@ usage:
       --no-dash            대시보드를 띄우지 않는다(서버·스냅샷·stdout 첫 줄 없음). --dry-run 은 원래 띄우지 않는다
       --title "제목" --ext txt                      (--chunk-dir 전용: 워커 제목 앞부분, 확장자 필터)
   swarm.sh status <tag> [--parent ses_…] [--allow-empty]  워커별 상태(미투입 감지) + 집계(없음·실패 포함). 워커 0개면 exit 1
+  swarm.sh wait <tag> [--timeout S(기본 600)] [--parent ses_…]  전원 종료까지 블록(부모 턴 유지 — 턴을 끝내면 idle 역전) → 마지막 status 표.
+                                                    실행 중·시작 대기가 남으면 exit 124. 셸 도구 타임아웃보다 --timeout 을 짧게
 발사는 워커별로 격리: 하나가 실패해도 나머지는 진행하고 끝에 "발사 N/M" 과 실패 목록을 찍는다(실패 시 exit 1).
 같은 tag 재실행은 이미 투입된 워커를 건너뛰고(깨우지 않음) 빠진 것만 채운다. 응답 없음(30s)은 team.sh send 가 --id 로 1회 재시도.
 chunks.txt: 한 줄에 "제목 :: 담당 내용"(구분자 ' :: ' 는 앞뒤 공백 필수. ' :: ' 가 없는 줄은 제목만으로 발사). '# 으로 시작하는 줄은 무시. 워커는 새 컨텍스트라 배경은 한 줄에 다 실는다.
@@ -38,7 +40,7 @@ err() { echo "[swarm.sh] $*" >&2; exit 1; }
 CMD="$1"; shift
 
 MODELS=(); AGENT=general; BG=""; METHOD=""; CAP=15; VERDICT=0; TAG=""; PARENT="${OPENCODE_SESSION_ID:-}"; DRY=0; FILE=""
-CDIR=""; TASK=""; PREFIX=""; EXT=""; AE=0
+CDIR=""; TASK=""; PREFIX=""; EXT=""; AE=0; WTIMEOUT=600
 DASH=1; DPORT=4787; DLINGER=600
 DASH_SH="$(cd "$(dirname "$0")" && pwd)/dash.sh"; SWD_SH="$(cd "$(dirname "$0")" && pwd)/swarm-dash.sh"
 dash_start() {
@@ -93,6 +95,7 @@ parse() {
       --dash) DASH=1; if [[ "${2:-}" =~ ^[0-9]+$ ]]; then DPORT="$2"; shift; fi; shift;;
       --no-dash) DASH=0; shift;;
       --dash-linger) need "$2" "$1"; [[ "$2" =~ ^[0-9]+$ ]] || err "--dash-linger 는 정수 초"; DLINGER="$2"; shift 2;;
+      --timeout) need "$2" "$1"; [[ "$2" =~ ^[1-9][0-9]*$ ]] || err "--timeout 은 1 이상의 정수(초): $2"; WTIMEOUT="$2"; shift 2;;
       --allow-empty) AE=1; shift;;
       -*) err "unknown flag $1";;
       *) [ -z "$FILE" ] || err "위치 인자(chunks 파일 또는 tag)는 하나만 받는다 — 두 번째: $1"; FILE="$1"; shift;;
@@ -288,5 +291,23 @@ $(cat "$f")
     echo "워커 ${#ns[@]}개 — 요약: 미투입 $ni · 없음(생성 실패) ${missing:-없음} · 실행 중 $nr · 성공 $no · 실패 $nf · 정지 의심 $nst"
     if [ "${#ns[@]}" -ge "$lim" ]; then echo "[swarm.sh] 목록 창($lim)이 가득 찼다 — 이 tag 의 워커가 더 있을 수 있다. '없음' 은 창 밖으로 잘린 것일 수 있으니 team.sh ls --parent $PARENT --search '[$TAG] #' --limit N 으로 직접 확인하세요" >&2; fi
     [ ${#ns[@]} -gt 0 ] || { echo "[swarm.sh] tag '$TAG' 에 해당하는 워커가 없습니다 — spawn 을 했는지/tag 오타를 확인하세요(0 으로 보려면 --allow-empty)" >&2; [ "$AE" = 1 ] && exit 0; exit 1; } ;;
+  wait)
+    parse "$@"
+    TAG="${TAG:-$FILE}"; [ -n "$TAG" ] || err "usage: swarm.sh wait <tag> [--timeout S] [--parent ses_…]"
+    [ -n "$PARENT" ] || err "세션 안에서 실행하세요 또는 --parent 지정"
+    self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; end=$(( $(date +%s) + WTIMEOUT )); rc=0
+    while :; do
+      out="$(bash "$self" status "$TAG" --parent "$PARENT" 2>&1)" || rc=$?
+      [ "$rc" -eq 0 ] || { printf '%s\n' "$out"; exit "$rc"; }
+      run="$(sed -n 's/^워커 [0-9]*개 — 요약:.*실행 중 \([0-9]*\) · .*/\1/p' <<<"$out")"; run="${run:-1}"
+      pend="$(printf '%s\n' "$out" | grep -cE '^[^[:space:]]+[[:space:]]+idle[[:space:]]+.*\| \(아직 실행 결과 없음\)$' || true)"
+      [ "$run" -eq 0 ] && [ "$pend" -eq 0 ] && break
+      if [ "$(date +%s)" -ge "$end" ]; then
+        rc=124; echo "[swarm.sh] timeout after ${WTIMEOUT}s — 실행 중 ${run}개 · 시작 대기 ${pend}개. 다시 swarm.sh wait $TAG --timeout S (셸 도구 타임아웃보다 짧게) 또는 swarm.sh status $TAG" >&2; break
+      fi
+      sleep 2
+    done
+    printf '%s\n' "$out"
+    exit "$rc" ;;
   *) usage;;
 esac

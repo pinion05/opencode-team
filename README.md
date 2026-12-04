@@ -68,6 +68,7 @@ $T whoami && $T siblings && $T send ses_형제 "[from 나] 3번 파일 문제 �
 ```bash
 S=~/.agents/skills/opencode-team/scripts/swarm.sh
 $S spawn chunks.txt --background "한 줄"   # N개 발사(하나 실패해도 나머지는 감), 끝나면 각자 자동 보고
+$S wait <tag>                             # 전원 종료까지 같은 턴에서 대기 — 부모가 턴을 끝내면 idle 역전(#121)
 $S status <tag>                            # 워커별 상태 · 실패는 재스폰
 $S split 문서.md 10 chunks/ && $S spawn --chunk-dir chunks --task "5줄 요약"
 
@@ -85,7 +86,7 @@ $G plan g.spec && $G run g.spec          # run 은 셸 도구의 background 로.
 
 <img src="assets/dash-swarm.png" alt="스웜 대시보드: 왼쪽 메인에서 워커마다 가로 막대가 뻗고, 끝난 워커는 메인으로 도착(6/12). 실행 중 막대는 길어지고 실패는 ✕" width="100%">
 
-`swarm.sh` 워커는 **끝날 때마다 부모에게 자동 보고**한다(폴링 없음). `graph.sh` 워커는 루트라 최종 출력만 한 번 돌아온다. A 결과를 B에게 넘기는 것도 `send` 한 줄.
+`swarm.sh` 워커는 **끝날 때마다 부모에게 자동 보고**한다(폴링 없음 — 부모는 `wait` 로 같은 턴에서 기다린다). `graph.sh` 워커는 루트라 최종 출력만 한 번 돌아온다. A 결과를 B에게 넘기는 것도 `send` 한 줄.
 
 ## 03 · 왜 믿을 수 있는가
 
@@ -162,7 +163,7 @@ git clone https://github.com/pinion05/opencode-team ~/.agents/skills/opencode-te
 |---|---|
 | [`SKILL.md`](SKILL.md) | 모델이 읽는 본문 - 개념 → 통로 → 방법 → 레시피 → 함정 |
 | [`scripts/team.sh`](scripts/team.sh) | `new / send / say / notify / wait / read / inbox / cancel / ls / whoami / siblings / info / jobs / stop / kill / model` |
-| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / status` - 발사 격리, `--chunk-dir`, `--no-dash` |
+| [`scripts/swarm.sh`](scripts/swarm.sh) | `models / split / spawn / wait / status` - 발사 격리, `--chunk-dir`, `--no-dash` |
 | [`scripts/graph.sh`](scripts/graph.sh) | `plan / run` - 팬아웃/팬인 스펙 실행기 |
 | [`scripts/dash.sh`](scripts/dash.sh) · `dash-state.sh` | `serve / snapshot / stop`, 상태 조립(그래프·스웜 공용) |
 | [`scripts/dash.html`](scripts/dash.html) · [`swarm-dash.html`](scripts/swarm-dash.html) | 자기완결 단일 HTML UI(외부 자산 없음) |

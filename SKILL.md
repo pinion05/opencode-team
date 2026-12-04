@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 2.2.11
+version: 2.2.12
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -33,6 +33,7 @@ $T new "자식" --parent $OPENCODE_SESSION_ID                       # 내 자식
 $T whoami && $T siblings && $T send ses_형제 "[from 나] 메시지"
 # 저가 모델 병렬 스웜: 한 줄 = "제목 :: 담당" · 긴 문서는 split → --chunk-dir (N개 생성→바로 투입→메인으로 팬인):
 $(dirname $T)/swarm.sh spawn chunks.txt --background "한 줄"   # N개 발사(실패 격리), 끝나면 자동 보고 · status <tag> · 대시보드는 기본(--no-dash 로 끔)
+$(dirname $T)/swarm.sh wait <tag>                             # 전원 종료까지 같은 턴에서 블록(남으면 exit 124) — 턴을 끝내면 idle 역전(§9.15)
 $(dirname $T)/swarm.sh split 문서.md 10 d/ && $(dirname $T)/swarm.sh spawn --chunk-dir d --task "5줄 요약"
 # 팬아웃/팬인 자유 조합(계층 집계·항목별 다단계·분기→합류): 스펙 한 줄 = 노드. 워커는 루트라 중간 보고가 메인에 안 옴
 $(dirname $T)/graph.sh plan g.spec && $(dirname $T)/graph.sh run g.spec   # 첫 줄의 대시보드 주소를 사용자에게 전달 → 메인은 최종 출력 1번
@@ -220,7 +221,7 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
   (파일 1개 = 워커 1개, 본문 인라인이라 도구 호출 없음 — 워커당 모델 호출 1회). 조각은 60KB 까지.
 - **템플릿**: "병렬 스웜의 팀원 중 한 명" + 배경 한 줄 + 담당 + 방법 + "N줄 이내 불릿, 증거 1개 이상(출처 URL/
   명령 출력 스니펫), 시크릿 마스킹". 로컬 진단이면 "정상/이상 판정"을 명시적으로 요구하면 추측 대신 실행으로 답한다.
-- **수집**: 워커가 끝날 때마다 자동 도착(poll 금지). `swarm.sh status <tag>` 로 미완료·`failed`·미투입(생성만 됨 → 같은 spawn 재실행으로 채움)을 보고 실패 워커는
+- **수집**: 발사 뒤 **턴을 끝내지 말고** `swarm.sh wait <tag>` 로 전원 종료까지 같은 턴에서 기다린다(남은 워커가 있으면 exit 124 — 셸 도구 타임아웃보다 `--timeout` 을 짧게 잘라 다시 `wait`. 블록 중인 사용자 질의는 `wait` 가 끝난 뒤 전달된다). 워커가 끝날 때마다 자동 도착(poll 금지). `swarm.sh status <tag>` 로 미완료·`failed`·미투입(생성만 됨 → 같은 spawn 재실행으로 채움)을 보고 실패 워커는
   **다른 모델로 재스폰**(새 id=새 컨텍스트. 같은 id 재전송은 기존 컨텍스트를 이어간다). 합성·검증은 부모가
   직접 — 싼 모델의 수치는 2개 이상 일치 또는 직접 재검증 후 채택. 실측·비용 레버: `references/swarm-notes.md`.
 
@@ -291,6 +292,9 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
 14. **`agent.list` 가 0개면 `team.sh new` 가 전부 실패한다.** `opencode.json` 의 `policies` 에 `skill.use` + `effect: allow`
     규칙이 있으면 에이전트 목록이 비는 사례가 보고됐다(이슈 #11, 도커 실측 — `deny` 는 무관). `team.sh` 는 이때 'agent.list 가 비어 있습니다' 로
     안내한다. 워커가 하나도 안 띄워지면 먼저 `opencode api agent.list` 를 봐라.
+15. **부모가 턴을 끝낸 직후 약 1.5초 안에 워커 보고가 닿으면 idle 역전**(#121, 2026-12-04 실측): 깨어난 실행이 먼저 시작되고 이전 턴이 끝나며 내보내는 `idle` 이 상태를 덮어,
+    88초 동안 실행 중인데 세션이 idle 로 보였다(보고 7건은 정상 주입·최종 답변도 그 실행에서 나왔으나 바깥에서는 "안 깨어났다"로 보임 — 대시보드는 DONE). 보고가 도구 호출 중에 닿으면
+    steer 로 같은 실행에 들어와 문제가 없다. 턴을 끝내지 않으면 일어나지 않는다 → `swarm.sh wait <tag>`.
 
 ## 10. 버전 · 업데이트
 

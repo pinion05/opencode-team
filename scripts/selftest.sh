@@ -244,7 +244,8 @@ fails "swarm spawn: 세션 밖 + --parent 없음" env -u OPENCODE_SESSION_ID "$S
 o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 --no-dash 2>/dev/null); has "swarm spawn: 결정적 id #1" "ses_swarm_${SR}_1" "$o"; has "swarm spawn: 결정적 id #2" "ses_swarm_${SR}_2" "$o"
 check "swarm spawn: 모델 라운드로빈(2개 상이)" "2" "$(printf '%s\n' "$o" | awk '{print $3}' | sort -u | wc -l | tr -d ' ')"
 has "swarm status: 직후엔 running" "running" "$("$SW" status "$SR" --parent "$RT")"
-"$T" wait "ses_swarm_${SR}_1" --timeout 150 >/dev/null; "$T" wait "ses_swarm_${SR}_2" --timeout 150 >/dev/null
+wrc=0; w=$("$SW" wait "$SR" --parent "$RT" --timeout 300 2>&1) || wrc=$?
+check "swarm wait: 전원 종료까지 블록 후 exit 0(#121)" "$wrc" 0; has "swarm wait: 마지막 status 표(성공 2)" "성공 2" "$w"
 o=$("$SW" status "$SR" --parent "$RT"); has "swarm status: 완료 후 idle" "idle" "$o"; has "swarm status: 마지막 실행 succeeded" "succeeded" "$o"; has "swarm status: 집계 줄" "성공 2" "$o"
 has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${SR}_1")"
 ucount() { local n; n="$(raw session.message.list --param "sessionID=$1" --param type=user --param limit=50 | jcount .data 2>/dev/null)" || n=0; echo "$n"; }
