@@ -1,6 +1,6 @@
 ---
 name: opencode-team
-version: 2.2.9
+version: 2.2.10
 source: https://github.com/pinion05/opencode-team
 description: >-
   OpenCode 멀티세션·서브에이전트 팀 운용법(실측 기반 v2.4.3). 다른 세션에 메시지 보내기,
@@ -32,10 +32,10 @@ $T new "자식" --parent $OPENCODE_SESSION_ID                       # 내 자식
 # 서브에이전트가 다른 서브에이전트에게:
 $T whoami && $T siblings && $T send ses_형제 "[from 나] 메시지"
 # 저가 모델 병렬 스웜: 한 줄 = "제목 :: 담당" · 긴 문서는 split → --chunk-dir (N개 생성→바로 투입→메인으로 팬인):
-$(dirname $T)/swarm.sh spawn chunks.txt --background "한 줄"   # N개 발사(실패 격리), 끝나면 자동 보고 · status <tag> · --dash 로 대시보드
+$(dirname $T)/swarm.sh spawn chunks.txt --background "한 줄"   # N개 발사(실패 격리), 끝나면 자동 보고 · status <tag> · 대시보드는 기본(--no-dash 로 끔)
 $(dirname $T)/swarm.sh split 문서.md 10 d/ && $(dirname $T)/swarm.sh spawn --chunk-dir d --task "5줄 요약"
 # 팬아웃/팬인 자유 조합(계층 집계·항목별 다단계·분기→합류): 스펙 한 줄 = 노드. 워커는 루트라 중간 보고가 메인에 안 옴
-$(dirname $T)/graph.sh plan g.spec && $(dirname $T)/graph.sh run g.spec --dash   # 첫 줄의 대시보드 주소를 사용자에게 전달 → 메인은 최종 출력 1번
+$(dirname $T)/graph.sh plan g.spec && $(dirname $T)/graph.sh run g.spec   # 첫 줄의 대시보드 주소를 사용자에게 전달 → 메인은 최종 출력 1번
 ```
 
 ## 1. 먼저 알아야 할 모델 (이걸 모르면 다 헷갈림)
@@ -211,8 +211,8 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
   블록을 나눠도 병렬, 실측) 또는 `scripts/swarm.sh spawn chunks.txt --background "한 줄"`(한 줄=`제목 :: 담당`,
   모델 라운드로빈, 결정적 id `ses_swarm_<tag>_n`). 워커 하나가 실패해도 나머지는 발사되고 끝에 `발사 N/M` + 실패 목록
   (실패 시 exit 1). **같은 tag 재실행은 빠진 워커만 채운다** — 이미 투입된 워커는 깨우지 않는다. 코드베이스 탐색은 `explore`(thoroughness 를 프롬프트에: quick/medium/very thorough).
-- **대시보드**: `spawn … --dash[=PORT]` — 스웜 전용 화면. 메인(핵)에서 워커마다 가로 막대가 뻗고 **막대 길이 = 워커 실행 시간**(공용 눈금),
-  끝나면 막대가 점으로 뭉쳐 메인으로 날아 들어가 합쳐진다(메인이 커지고 `도착/N` 증가, 실패는 ✕ 로 제자리). graph 의 `--dash` 와
+- **대시보드**: `spawn` 은 기본으로 대시보드를 띄운다(`--dash[=PORT]` 는 호환용, `--no-dash` 로 끔) — 스웜 전용 화면. 메인(핵)에서 워커마다 가로 막대가 뻗고 **막대 길이 = 워커 실행 시간**(공용 눈금),
+  끝나면 막대가 점으로 뭉쳐 메인으로 날아 들어가 합쳐진다(메인이 커지고 `도착/N` 증가, 실패는 ✕ 로 제자리). graph 의 대시보드와
   규칙은 같다(아래 13번: 브라우저는 열지 않고 **stdout 첫 줄의 주소를 전달**). spawn 은 바로 돌아오고 갱신기가 워커가 끝날 때까지
   1.5초마다 `ls` 로 상태를 옮긴다. 작업 디렉터리 `${TMPDIR:-/tmp}/opencode-swarm/<tag>`(끝나면 `dashboard.html` 스냅샷, 종료는 `dash.sh stop <dir>`).
 - **긴 문서 N 등분 → 요약·분석 → 팬인**(메인→워커 N→메인. 실측: 10개 21초, 팬인 9건이 한 턴에 묶여 도착):
@@ -244,8 +244,8 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
   최종 단계의 background-result 만 취합.
 
 **H. 자유 팬아웃/팬인 그래프** — 모양이 "메인→N→메인"보다 복잡할 때: 계층 집계, 항목별 다단계 파이프라인, 분기→합류.
-  `scripts/graph.sh plan <spec>`(계획: 노드별 항목·워커 수) → `run <spec> --dash`(셸 도구의 background 로 — 메인은 명령 1번·결과 1번).
-  `--dash` 는 run 종료 후 일정 시간(기본 600초) 뒤 스스로 종료하는 일시 로컬 서버를 띄운다 — 데몬이 아니므로 브라우저도 열지 않는다. 대신 **stdout 첫 줄에 대시보드 주소가 나오니 그 줄을 사용자에게 그대로 전달하라.**
+  `scripts/graph.sh plan <spec>`(계획: 노드별 항목·워커 수) → `run <spec>`(셸 도구의 background 로 — 메인은 명령 1번·결과 1번).
+  대시보드는 기본이고(`--no-dash` 로 끔) run 종료 후 일정 시간(기본 600초) 뒤 스스로 종료하는 일시 로컬 서버를 띄운다 — 데몬이 아니므로 브라우저도 열지 않는다. 대신 **stdout 첫 줄에 대시보드 주소가 나오니 그 줄을 사용자에게 그대로 전달하라.**
   대시보드는 진행을 옵시디언 그래프 뷰처럼 중력으로 화면 중앙에 모이는 원형 노드 클러스터(입력 노드 = 안쪽 큰 원, 워커 = 모체 둘레의 작은 위성, 상태는 색이 아니라 모양으로 구분)로 그린다.
   셸 도구의 background 로 돌릴 때는 출력 파일의 첫 줄을 읽어 전달한다. nc 가 없으면 라이브 대시보드 대신 종료 후 스냅샷 경로(`$WORK/dashboard.html`)가 첫 줄에 나온다.
   스펙은 한 줄에 `<id> = <op> …`: `split <파일> N` / `lines <파일>` / `file <파일>`(항목 생성) · `map <노드> "지시"`(항목마다 워커 1개,
@@ -285,9 +285,9 @@ if [ "${e:-0}" -gt 0 ]; then echo "end  : $(date -d @$((e / 1000)) +%T) $o"; fi 
 11. **depth limit** 은 `subagent` 도구에만 걸린다(기본 1). API `parentID` 경로는 무관.
 12. Code Mode(`execute`)에는 세션 메시징 도구가 없다(`opencode.session.rename/move` 뿐). 통로는
     **shell 의 `opencode api`** 아니면 `automation.create` 의 prompt 액션.
-13. **대시보드(`--dash`)는 브라우저를 열지 않는다** — stdout 첫 줄의 주소를 사용자에게 전달하는 것까지가 에이전트의 몫.
+13. **대시보드는 기본으로 뜬다(`run`·`spawn` 모두, `--no-dash` 로 끔). 브라우저를 열지 않는다** — stdout 첫 줄의 주소를 사용자에게 전달하는 것까지가 에이전트의 몫.
     기본 포트 4787 이 점유됐으면 자동으로 +1 한다(최대 20개). nc 가 없으면 라이브 대시보드 대신 종료 후 정적 스냅샷(`$WORK/dashboard.html`)으로 대체한다.
-    스웜(`swarm.sh spawn … --dash`)도 같다 — 화면만 다르다(메인에서 뻗는 가로 막대, 끝나면 메인으로 합쳐짐).
+    스웜(`swarm.sh spawn`, 기본)도 같다 — 화면만 다르다(메인에서 뻗는 가로 막대, 끝나면 메인으로 합쳐짐).
 14. **`agent.list` 가 0개면 `team.sh new` 가 전부 실패한다.** `opencode.json` 의 `policies` 에 `skill.use` + `effect: allow`
     규칙이 있으면 에이전트 목록이 비는 사례가 보고됐다(이슈 #11, 도커 실측 — `deny` 는 무관). `team.sh` 는 이때 'agent.list 가 비어 있습니다' 로
     안내한다. 워커가 하나도 안 띄워지면 먼저 `opencode api agent.list` 를 봐라.

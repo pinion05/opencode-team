@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 usage() {
   cat <<'EOF'
-  graph.sh --dash 가 작업 디렉터리에 남긴 산편 조각을 읽어 대시보드 상태(state)를 stdout 한 줄로 조립한다.
+  graph.sh run 이 작업 디렉터리에 남긴 산편 조각을 읽어 대시보드 상태(state)를 stdout 한 줄로 조립한다.
 usage:
   dash-state.sh state <work_dir>    현재 상태 JSON 한 줄(읽기 전용·부작용 없음). plan.json 이 없거나 못 읽으면 status=waiting
 산편 조각: plan.json(run/spec/started/nodes[{id,op,label,inputs,items}]) · items/<id>/<k> · w/<id>.<k>.<sid|st|model|ms|tok> · w/<id>.skip · w/<id>.total · done(한 줄 TSV: status\tcalls\ttokens\tfailed)

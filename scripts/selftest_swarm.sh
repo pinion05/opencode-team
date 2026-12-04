@@ -39,7 +39,7 @@ spf() { printf '%s' "$2" >"$work/$1"; echo "$work/$1"; }
 
 chunks="$work/chunks.txt"; printf '# 주석\nA :: do alpha\n\nB :: do beta\nC :: do gamma\n' >"$chunks"
 run "$T" new root --model p/m1 --id ses_root
-base=("$SW" spawn "$chunks" --models p/m1,p/m2 --parent ses_root)
+base=("$SW" spawn "$chunks" --models p/m1,p/m2 --parent ses_root --no-dash)
 
 run "${base[@]}" --tag t1 --background "배경 한 줄" --cap 5
 check "spawn: exit 0" "$RC" 0
@@ -101,7 +101,7 @@ check "status: 첫 토큰 100s 대기는 대량 스웜의 느린 시작 — 정�
 run "$SW" status t4 --parent ses_root
 check "status: 멈춘 워커 없으면 정지 의심 0(#87)" "$(tf "$(printf '%s' "$OUT" | grep -c '정지 의심 0$')")" "True"
 for i in $(seq 1 101); do printf 'T%d :: do thing %d\n' $i $i; done >"$work/big.txt"
-run "$SW" spawn "$work/big.txt" --tag big --models p/m1 --parent ses_root
+run "$SW" spawn "$work/big.txt" --tag big --models p/m1 --parent ses_root --no-dash
 has "status: 101 워커 발사(#72)" "발사 101/101" "$ERR"
 run "$SW" status big --parent ses_root
 check "status: 100개 넘는 tag 도 전부 센다(#72)" "$(tf "$(printf '%s' "$OUT" | grep -c '^워커 101개')") $(tf "$(printf '%s' "$OUT" | grep -c '없음(생성 실패) 없음')")" "True True"
@@ -110,7 +110,7 @@ check "status: 병렬 info 로도 101개 전원 집계(#81)" "$(printf '%s\n' "$
 
 d="$work/chunks"; mkdir -p "$d"
 printf '첫째 내용\n둘째 줄\n' >"$d/chunk_01.txt"; printf '둘째 내용\n' >"$d/chunk_02.txt"; : >"$d/chunk_03.txt"; printf '숨김\n' >"$d/.hidden"
-run "$SW" spawn --chunk-dir "$d" --task "3줄 요약" --models p/m1 --parent ses_root --tag c1
+run "$SW" spawn --chunk-dir "$d" --task "3줄 요약" --models p/m1 --parent ses_root --tag c1 --no-dash
 check "chunk-dir: exit 0" "$RC" 0
 check "chunk-dir: 워커 2개(빈 파일·숨김 파일 제외)" "$(prompts_prefix_sids ses_swarm_c1_ | paste -sd' ')" "ses_swarm_c1_1 ses_swarm_c1_2"
 has "chunk-dir: 본문 인라인" "첫째 내용
@@ -327,7 +327,7 @@ check "graph plan: exit 0" "$RC" 0
 check "graph plan: 노드별 항목 수(항목, 워커)" "$(printf '%s\n' "$OUT" | awk 'match($0, /[ ]+[0-9]+[ ]+[0-9]+ /) { split(substr($0, RSTART, RLENGTH), f, " "); print f[1], f[2] }' | paste -sd' ')" "3 0 3 3 2 2 1 0 2 2 1 1"
 has "graph plan: 최종 노드 표시" "← 최종(메인에 출력)" "$OUT"; has "graph plan: 호출 합계" "워커 호출 합계 8회" "$OUT"
 check "graph plan: 세션 안 생김" "$(sess_count)" "$n0"
-run "$G" run "$spec" --work "$gw" --models p/m1,p/m2 --run-id t1
+run "$G" run "$spec" --work "$gw" --models p/m1,p/m2 --run-id t1 --no-dash
 check "graph run: exit 0" "$RC" 0
 has "graph run: 최종 출력 헤더" "## final (1개)" "$OUT"; has "graph run: 최종 출력 본문(입력 4개를 받은 리듀서)" "ACK results=4" "$OUT"
 has "graph run: 요약 줄" "워커 8회 호출" "$OUT"; has "graph run: 실패 0" "실패 0" "$OUT"
@@ -347,50 +347,50 @@ t="$(pr mid 2)"; check "graph reduce --group: #2 는 s1#3 만" "$(tf "$(printf '
 t="$(pr rev 2)"; check "graph map --repeat: 같은 항목 2회 + 역할 번호" "$(tf "$(printf '%s' "$(pr rev 1)" | grep -c 리뷰할)") $(tf "$(printf '%s' "$t" | grep -c 리뷰할)") $(tf "$(printf '%s' "$t" | grep -c '리뷰어 2/2')")" "True True True"
 check "graph reduce(다이아몬드): 입력 4개 라벨" "$(printf '%s\n' "$(pr final 1)" | awk '/^--- 결과 /{ sub(/ ---.*$/, ""); printf "%s%s", sep, $0; sep = " " }')" "--- 결과 1/4 (mid #1) --- 결과 2/4 (mid #2) --- 결과 3/4 (rev #1) --- 결과 4/4 (rev #2)"
 check "graph 최종 파일" "$(cat "$gw/final/final.txt")" "ACK results=4"
-run "$G" run "$spec" --work "${gw}k" --models p/m1 --keep --quiet --run-id t2
+run "$G" run "$spec" --work "${gw}k" --models p/m1 --keep --quiet --run-id t2 --no-dash
 check "graph --keep --quiet: exit 0" "$RC" 0
 check "graph --keep: 워커 8개 남고 전부 루트" "$(creates_n t2) $(cfield_all .parentID t2 | paste -sd' ')" "8 None None None None None None None None"
 has "graph --keep: 요약 뒤에 유지된 세션 id 나열(#66)" "유지된 세션 8: " "$OUT"; has "graph --keep: 세션 id 는 노드#항목 이름 그대로(#66)" "ses_gt2_final_1" "$OUT"
 has "graph --quiet: 경로만" "최종 출력: ${gw}k/final/final.txt" "$OUT"
-run FAKE_FAIL_SEND=ses_gt3_s1_2 "$G" run "$spec" --work "${gw}p" --models p/m1 --run-id t3
+run FAKE_FAIL_SEND=ses_gt3_s1_2 "$G" run "$spec" --work "${gw}p" --models p/m1 --run-id t3 --no-dash
 check "graph 부분 실패(기본): exit 1" "$RC" 1
 check "graph 부분 실패(기본): 입력이 하나라도 없으면 reduce 도 띄우지 않음(이슈 #14, map 과 같은 정책)" "$(prompts_prefix_n ses_gt3_mid_)" 0
 has "graph 부분 실패(기본): 실패 2개(워커 1 + 건너뛴 reduce 1)" "⚠ 실패 2개로 불완전" "$OUT"
 has "graph 부분 실패(기본): 영향 없는 분기(rev)는 끝까지 진행" "ACK results=2" "$OUT"
 if [[ "$OUT" == *"(없음 —"* ]]; then has "graph 부분 실패(기본): 센티널 없음" "(없음 —" "$OUT"; else has "graph 부분 실패(기전): 센티널 없음" "⚠" "$OUT"; fi
 printf '%s' "${SPEC0/--group 2/--group 2 --allow-partial}" >"$spec"
-run FAKE_FAIL_SEND=ses_gt5_s1_2 "$G" run "$spec" --work "${gw}a" --models p/m1 --run-id t5
+run FAKE_FAIL_SEND=ses_gt5_s1_2 "$G" run "$spec" --work "${gw}a" --models p/m1 --run-id t5 --no-dash
 check "graph --allow-partial: exit 1(실패는 여전히 보고)" "$RC" 1; has "graph --allow-partial: 실패 1개" "⚠ 실패 1개로 불완전" "$OUT"
 m1="$(prompt_first ses_gt5_mid_1)"
 has "graph --allow-partial: 리듀서 출력이 최종까지 전달(final 은 mid 1 + rev 2 = 3개)" "ACK results=3" "$OUT"
 check "graph --allow-partial: 빠진 입력은 프롬프트에 없음(센티널 없음)" "$(tf "$(printf '%s' "$m1" | grep -c '(없음')") $(tf "$(printf '%s' "$m1" | grep -c 'ACK item: 첫째')") $(tf "$(printf '%s' "$m1" | grep -c 'ACK item: 셋째')")" "False True True"
 has "graph --allow-partial: 누락은 한 줄로만 알림" "원래 입력 3개 중 1개는 워커 실패로 빠져 있다" "$m1"
 printf '%s' "${SPEC0/--group 2/--group 3 --allow-partial}" >"$spec"
-run FAKE_FAIL_SEND=ses_gt7_s1_2 "$G" run "$spec" --work "${gw}g3" --models p/m1 --run-id t7
+run FAKE_FAIL_SEND=ses_gt7_s1_2 "$G" run "$spec" --work "${gw}g3" --models p/m1 --run-id t7 --no-dash
 check "graph #52: group 3 + 1개 누락 → unbound variable 없이 종료" "$(tf "$(printf '%s' "$ERR" | grep -c 'unbound variable')")" False
 check "graph #52: exit 1(실패 보고)" "$RC" 1
 check "graph #52: 살아남은 2개는 그룹 1개로" "$(tf "$(prompt_n ses_gt7_mid_1)")" True
 m3="$(prompt_first ses_gt7_mid_1)"
 if [ -n "$m3" ]; then check "graph #52: 리듀서가 살아남은 2개(첫째·셋째)만 받음" "$(tf "$(printf '%s' "$m3" | grep -c 'ACK item: 첫째')") $(tf "$(printf '%s' "$m3" | grep -c 'ACK item: 셋째')")" "True True"; fi
 printf 'L = lines todo.txt\nM = map L "q"\nX = map L "q" --models p/no-such\nG = reduce M X "q" --group 2 --allow-partial\n' >"$spec"
-run "$G" run "$spec" --work "${gw}m" --models p/m1 --run-id t9 --keep
+run "$G" run "$spec" --work "${gw}m" --models p/m1 --run-id t9 --keep --no-dash
 g1="$(prompt_last ses_gt9_G_1)"; g2="$(prompt_last ses_gt9_G_2)"
 has "graph #84: 누락 수는 실제 누락(3)이다 — 다른 그룹에 간 항목을 누락으로 세지 않는다" "원래 입력 6개 중 3개는 워커 실패로" "$g1"
 has "graph #84: 그룹 쪼개기 안내(살아남은 3 중 이 집계 2)" "살아남은 3개는 여러 집계로 나뉘었고 이 집계는 그중 2개다" "$g1"
 has "graph #84: 두 번째 그룹도 같은 누락 수(3)" "원래 입력 6개 중 3개는 워커 실패로" "$g2"
 printf 'L = lines todo.txt\nM = map L "q" --models p/no-such\nG = reduce M "q" --group 3 --allow-partial\nF = reduce G "q"\n' >"$spec"
-run "$G" run "$spec" --work "${gw}z0" --models p/m1 --run-id t10
+run "$G" run "$spec" --work "${gw}z0" --models p/m1 --run-id t10 --no-dash
 check "graph #93: --allow-partial 인데 살아남은 0개 → exit 1" "$RC" 1
 has "graph #93: G 가 실패 목록에 남음(조용히 사라지지 않음)" "G: 집계할 항목이 없다(살아남은 입력 0" "$OUT"
 check "graph #93: skip 표식" "$(tf "$( [ -f "${gw}z0/w/G.skip" ] && echo 1)")" "True"
 check "graph #84: 종전의 왜곡 문구(6개 중 4개) 없음" "$(tf "$(printf '%s' "$g1$g2" | grep -c '6개 중 [45]개')")" "False"
 
 printf '%s' "$SPEC0" >"$spec"
-run FAKE_FAIL_RUN=ses_gt6_s1_2 "$G" run "$spec" --work "${gw}r" --models p/m1 --run-id t6
+run FAKE_FAIL_RUN=ses_gt6_s1_2 "$G" run "$spec" --work "${gw}r" --models p/m1 --run-id t6 --no-dash
 check "graph 실행 실패 감지: exit 1" "$RC" 1; has "graph 실행 실패 감지: 사유에 '워커 실행 실패'" "워커 실행 실패" "$OUT"
 check "graph 실행 실패 감지: 오류 문구가 결과로 저장되지 않음" "$([ -e "${gw}r/out/s1/2.txt" ] && echo True || echo False)" False
 has "graph 실행 실패 감지: 실패 2개(워커 1 + 그 입력을 기다리던 reduce 1)" "실패 2개" "$OUT"; has "graph 실행 실패 감지: 실패한 워커는 호출 수에서 빠짐(2+0+2+1=5회)" "워커 5회 호출" "$OUT"
-run FAKE_FAIL_RUN=ses_gt7_s1_2 "$G" run "$spec" --work "${gw}q" --models p/m1 --run-id t7 --quiet
+run FAKE_FAIL_RUN=ses_gt7_s1_2 "$G" run "$spec" --work "${gw}q" --models p/m1 --run-id t7 --quiet --no-dash
 has "graph --quiet 실패: stdout 에도 흔적(이슈 #15)" "⚠ 실패 2개" "$OUT"
 has "graph --quiet 실패: 최종 파일 끝에 실패 목록" "## 실패 목록" "$(cat "${gw}q/final/final.txt")"
 f="$(spf bom.spec $'\xef\xbb\xbfa = file note.txt\nb = map a "q"\n')"; run "$G" plan "$f" --models p/m1; check "graph 파서: UTF-8 BOM 제거(#31)" "$RC" 0
@@ -399,7 +399,7 @@ b = map a "q"')"; run "$G" plan "$f" --models p/m1; has "graph 파서: 끝 개�
 f="$(spf esc.spec 'a = file note.txt
 b = map a "compare `x` with \"y\" --cap 2" --cap 3')"; run "$G" plan "$f" --models p/m1
 check "graph 파서: 지시 안의 이스케이프된 큰따옴표(#17)" "$RC" 0
-run "$G" run "$f" --work "${gw}e" --models p/m1 --run-id t8; p8="$(prompt_first ses_gt8_b_1)"
+run "$G" run "$f" --work "${gw}e" --models p/m1 --run-id t8 --no-dash; p8="$(prompt_first ses_gt8_b_1)"
 check "graph 파서: 이스케이프 지시 그대로 전달(--cap 2 는 지시의 일부, 실제 cap 은 3)" "$(tf "$(printf '%s' "$p8" | grep -cF 'compare `x` with "y" --cap 2')") $(tf "$(printf '%s' "$p8" | grep -c '출력은 3줄')")" "True True"
 f="$(spf glob.spec 'a = file *.txt')"; run "$G" plan "$f" --models p/m1; check "graph 파서: 경로가 글롭으로 확장되지 않음(#32)" "$RC $(tf "$(printf '%s' "$ERR" | grep -cF '파일 없음: *.txt')")" "1 True"
 f="$(spf unclosed.spec 'a = file note.txt
@@ -431,44 +431,47 @@ run "$G" plan "$spec" --cap=abc; has "graph 검증: --cap=abc" "1 이상의 정�
 run "$G" plan "$spec" --cap=2 --models p/m1; check "graph 검증: --k=v 형식" "$RC" 0
 run "$G" plan "$spec" --bogus --models p/m1; has "graph 검증: 모르는 최상위 플래그" "unknown flag --bogus" "$ERR"
 run "$G" plan -- "$spec" --models p/m1; has "graph 검증: '--' 뒤는 전부 위치 인자(2개라서 거절)" "위치 인자는 spec 파일 하나만" "$ERR"
-run FAKE_FAIL_SEND='*' "$G" run "$spec" --work "${gw}f" --models p/m1 --run-id t4
+run FAKE_FAIL_SEND='*' "$G" run "$spec" --work "${gw}f" --models p/m1 --run-id t4 --no-dash
 check "graph 전부 실패: exit 1" "$RC" 1; has "graph 전부 실패: 7개 보고(3+2 워커 + 건너뛴 노드 2)" "실패 7개" "$OUT"
 check "graph 전부 실패: 입력이 전부 없는 reduce 는 워커를 안 띄움(지어낸 결과 없음, 이슈 #11)" "$(( $(prompts_prefix_n ses_gt4_mid_) + $(prompts_prefix_n ses_gt4_final_) ))" 0
 has "graph 전부 실패: 불완전 경고 배너" "⚠ 실패 7개로 불완전" "$OUT"
 has "graph 전부 실패: 건너뜀 사유" "입력 3/3개 없음(상위 워커 실패) — reduce 워커 2개를 띄우지 않음" "$ERR"
 check "graph 전부 실패: 세션 정리됨" "$(sess_prefix_n ses_gt4_)" 0
 printf 'big = file big.txt\nm = map big "q"\n' >"$work/big.spec"
-run "$G" run "$work/big.spec" --work "${gw}b" --models p/m1
+run "$G" run "$work/big.spec" --work "${gw}b" --models p/m1 --no-dash
 check "graph: 60KB 초과 항목은 거절(exit 1)" "$RC" 1; has "graph: 거절 사유" "항목이 너무 큼" "$ERR"
 printf 'x = map nope "q"\n' >"$work/bad.spec"
-run "$G" run "$work/bad.spec" --models p/m1
+run "$G" run "$work/bad.spec" --models p/m1 --no-dash
 check "graph: 정의 안 된 입력 노드 → exit 1" "$RC" 1; has "graph: 사유" "정의되지 않았다" "$ERR"
 printf 'a = reduce b "q"\nb = file note.txt\n' >"$work/cycle.spec"
 run "$G" plan "$work/cycle.spec" --models p/m1
 check "graph: 입력이 뒤에 정의된 순서(전방 참조) 거절" "$RC" 1
 printf 'zsrc = lines todo.txt\nzm = map zsrc "요약 {{n}}/{{N}}" --models p/no-such\nzg = reduce zm "묶기" --group 2\nzf = reduce zg "최종"\n' >"$work/zero.spec"
-run "$G" run "$work/zero.spec" --work "${gw}z" --models p/m1 --run-id t6
+run "$G" run "$work/zero.spec" --work "${gw}z" --models p/m1 --run-id t6 --no-dash
 check "graph #64: 입력 0개 reduce 도 exit 1" "$RC" 1
 check "graph #64: 보고 블록이 stdout 에(usage 약속 — 헤더·배너·실패 목록·요약)" "$(tf "$(printf '%s' "$OUT" | grep -c '최종 출력')")$(tf "$(printf '%s' "$OUT" | grep -c '⚠ 실패 5개')")$(tf "$(printf '%s' "$OUT" | grep -c '집계할 항목이 없다')")" "TrueTrueTrue"
 has "graph #64: 요약 줄" "실패 5 ·" "$OUT"
 check "graph #74: stderr 에 각 실패는 한 번만(끝의 중복 목록 없음)" "$(printf '%s\n' "$ERR" | grep -c 'm #1 생성')" "1"
 printf 'L = lines todo.txt\nM1 = map L "q"\nM2 = map L "q" --models p/no-such\nM3 = map L "q"\nG1 = reduce M1 M2 "q" --group 2\nG2 = reduce G1 M3 "q" --allow-partial\n' >"$spec"
-run "$G" run "$spec" --work "${gw}sk" --models p/m1 --run-id t11 --keep
+run "$G" run "$spec" --work "${gw}sk" --models p/m1 --run-id t11 --keep --no-dash
 g2p="$(prompt_last ses_gt11_G2_1)"
 has "graph #108: --allow-partial 하류 프롬프트에 스킵된 상류 갈래가 적힘" "입력 노드 G1 은 상위 실패로 통째로 스킵됐다" "$g2p"
 has "graph #108: 살아남은 갈래만 결과로 주어짐(3/3)" "--- 결과 3/3 (M3 #3) ---" "$g2p"
 printf 'L = lines todo.txt\nM1 = map L "q"\nM2 = map L "q" --models p/no-such\nM3 = map L "q"\nG1 = reduce M1 M2 "q" --group 2\nG2 = reduce G1 M3 "q"\n' >"$spec"
-run "$G" run "$spec" --work "${gw}sn" --models p/m1 --run-id t12 --keep
+run "$G" run "$spec" --work "${gw}sn" --models p/m1 --run-id t12 --keep --no-dash
 check "graph #108: --allow-partial 없어도 영향 없는 분기는 끝까지(기존 다이아몬드 정책 유지)" "$RC $(tf "$(printf '%s' "$OUT" | grep -c 'ACK results=3')")" "1 True"
 has "graph #108: 그 경우에도 하류 프롬프트엔 스킵된 갈래가 적힘(조용한 불완전 아님)" "입력 노드 G1 은 상위 실패로 통째로 스킵됐다" "$(prompt_last ses_gt12_G2_1)"
 P="$work/nobin"; mkdir -p "$P"; cp -as /usr/bin/. "$P/" 2>/dev/null; cp -as /bin/. "$P/" 2>/dev/null; rm -f "$P"/nc "$P"/ncat "$P"/netcat "$P"/busybox "$P"/socat
 if [ -x "$P/awk" ] && [ -x "$P/setsid" ] && ! PATH="$P" command -v nc >/dev/null 2>&1; then
   printf '%s\n' "$SPEC0" >"$spec"
-  run env PATH="$P" "$G" run "$spec" --work "${gw}d" --models p/m1 --run-id t8 --dash=4798
-  check "graph --dash: nc 없어도 런은 끝까지(#82)" "$RC $(tf "$(printf '%s' "$OUT" | grep -c '^## final')")" "0 True"
-  has "graph --dash: nc 없음 안내 + 스냅샷 경로(#82)" "nc 가 없어 라이브 대시보드를 띄우지 못했다 — 종료 후 스냅샷: " "$OUT"
-  check "graph --dash: 스냅샷 파일 생성(#82)" "$( [ -f "${gw}d/dashboard.html" ] && echo 1 || echo 0 )" "1"
-else echo "SKIP  graph --dash: nc 없음 경로(#82) — nc 없는 PATH 를 만들 수 없음"; fi
+  run env PATH="$P" "$G" run "$spec" --work "${gw}d" --models p/m1 --run-id t8
+  check "graph 기본: --dash 없이도 대시보드를 시도(nc 없어도 런은 끝까지, #82)" "$RC $(tf "$(printf '%s' "$OUT" | grep -c '^## final')")" "0 True"
+  has "graph 기본: nc 없음 안내 + 스냅샷 경로(#82)" "nc 가 없어 라이브 대시보드를 띄우지 못했다 — 종료 후 스냅샷: " "$OUT"
+  check "graph 기본: 스냅샷 파일 생성(#82)" "$( [ -f "${gw}d/dashboard.html" ] && echo 1 || echo 0 )" "1"
+  run env PATH="$P" "$G" run "$spec" --work "${gw}n" --models p/m1 --run-id t8 --no-dash
+  check "graph --no-dash: exit 0" "$RC" 0
+  check "graph --no-dash: 대시보드 안내·스냅샷 없음" "$(tf "$(printf '%s' "$OUT" | grep -c '대시보드')") $( [ -f "${gw}n/dashboard.html" ] && echo 1 || echo 0 )" "False 0"
+else echo "SKIP  graph 기본 대시보드: nc 없음 경로(#82) — nc 없는 PATH 를 만들 수 없음"; fi
 
 echo "---- swarm unit: pass=$PASS fail=$FAIL"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$work"

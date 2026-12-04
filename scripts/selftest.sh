@@ -241,7 +241,7 @@ has "read: 마지막 실행 상태 표시" "[last run: interrupted]" "$("$T" rea
 echo "== 스웜 (swarm.sh, 실서버) =="
 SR="sr${TAG}"; M1="$("$T" model swarm 1 2>/dev/null)"
 fails "swarm spawn: 세션 밖 + --parent 없음" env -u OPENCODE_SESSION_ID "$SW" spawn "$W/chunks.txt" --tag "$SR"
-o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 2>/dev/null); has "swarm spawn: 결정적 id #1" "ses_swarm_${SR}_1" "$o"; has "swarm spawn: 결정적 id #2" "ses_swarm_${SR}_2" "$o"
+o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 --no-dash 2>/dev/null); has "swarm spawn: 결정적 id #1" "ses_swarm_${SR}_1" "$o"; has "swarm spawn: 결정적 id #2" "ses_swarm_${SR}_2" "$o"
 check "swarm spawn: 모델 라운드로빈(2개 상이)" "2" "$(printf '%s\n' "$o" | awk '{print $3}' | sort -u | wc -l | tr -d ' ')"
 has "swarm status: 직후엔 running" "running" "$("$SW" status "$SR" --parent "$RT")"
 "$T" wait "ses_swarm_${SR}_1" --timeout 150 >/dev/null; "$T" wait "ses_swarm_${SR}_2" --timeout 150 >/dev/null
@@ -249,22 +249,22 @@ o=$("$SW" status "$SR" --parent "$RT"); has "swarm status: 완료 후 idle" "idl
 has "swarm 워커 보고: W1_OK" "W1_OK" "$("$T" read "ses_swarm_${SR}_1")"
 ucount() { local n; n="$(raw session.message.list --param "sessionID=$1" --param type=user --param limit=50 | jcount .data 2>/dev/null)" || n=0; echo "$n"; }
 u0="$(ucount "ses_swarm_${SR}_1")"
-o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 2>/dev/null)
+o=$("$SW" spawn "$W/chunks.txt" --tag "$SR" --parent "$RT" --cap 3 --no-dash 2>/dev/null)
 check "swarm 재실행(같은 tag): 자식 수 불변" "2" "$("$T" ls --parent "$RT" --search "[$SR] #" | wc -l | tr -d ' ')"
 has "swarm 재실행: 이미 투입된 워커는 건너뜀" "이미 투입" "$o"
 check "swarm 재실행: 워커를 다시 깨우지 않음(user 메시지 수 불변)" "$u0" "$(ucount "ses_swarm_${SR}_1")"
-o=$("$SW" spawn "$W/chunks.txt" --tag "${SR}f" --parent "$RT" --models "$M1,nope/nope" --cap 3 2>&1); rc=$?
+o=$("$SW" spawn "$W/chunks.txt" --tag "${SR}f" --parent "$RT" --models "$M1,nope/nope" --cap 3 --no-dash 2>&1); rc=$?
 [ $rc -eq 1 ] && ok "swarm 격리(실서버): 실패 시 exit 1" || bad "swarm 격리(실서버): 실패 시 exit 1" "rc=$rc out=[$(printf '%s' "$o" | head -c 200)]"
 has "swarm 격리(실서버): 요약 1/2" "발사 1/2" "$o"; has "swarm 격리(실서버): #2 생성 실패 사유" "#2 생성:" "$o"
 check "swarm 격리(실서버): #1 세션만 생성" "1" "$("$T" ls --parent "$RT" --search "[${SR}f] #" | wc -l | tr -d ' ')"
 "$SW" split README.md 2 "$W/cd" >/dev/null
-o=$("$SW" spawn --chunk-dir "$W/cd" --task "3줄 요약" --tag "cd${TAG}" --parent "$RT" --cap 3 2>/dev/null); has "swarm chunk-dir: #1 발사" "ses_swarm_cd${TAG}_1" "$o"
+o=$("$SW" spawn --chunk-dir "$W/cd" --task "3줄 요약" --tag "cd${TAG}" --parent "$RT" --cap 3 --no-dash 2>/dev/null); has "swarm chunk-dir: #1 발사" "ses_swarm_cd${TAG}_1" "$o"
 "$T" wait "ses_swarm_cd${TAG}_1" --timeout 150 >/dev/null
 o="$("$T" read "ses_swarm_cd${TAG}_1")"
 check "swarm chunk-dir: 워커 보고 있음" "1" "$([ -n "$o" ] && echo 1 || echo 0)"
 if grep -q '"' <<<"$o"; then echo "NOTE  chunk-dir: 원문 인용 구절 포함"; else echo "NOTE  chunk-dir: 인용부호 없음(모델 순응)"; fi
 printf 'c = split README.md 2\ns = map c "이 조각을 3줄로 요약" --cap 3\nr = reduce s "두 요약을 합쳐 3줄로"\n' > "$W/g.spec"
-o=$("$G" run "$W/g.spec" --run-id "g${TAG}" --keep 2>&1); rc=$?
+o=$("$G" run "$W/g.spec" --run-id "g${TAG}" --keep --no-dash 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "graph run(실서버): exit 0" || bad "graph run(실서버): exit 0" "rc=$rc out=[$(printf '%s' "$o" | head -c 300)]"
 has "graph run(실서버): 최종 출력 1개" "## r (1개)" "$o"; has "graph run(실서버): 토큰 집계" "토큰 ≈" "$o"
 check "graph run(실서버): 워커 3개(2 map + 1 reduce) 전부 루트" "3" "$("$T" ls --roots --search "[g:g${TAG}]" --limit 50 | wc -l | tr -d ' ')"
