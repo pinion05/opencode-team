@@ -11,7 +11,7 @@ NCM=""
 command -v nc >/dev/null 2>&1 && NCM=1
 
 W="$(mktemp -d "${TMPDIR:-/tmp}/opencode-selftest-swdash.XXXXXX")"; T="$W/http"; mkdir -p "$T"
-TG="sd$$"; TA="${TG}a"; TB="${TG}b"; TC="${TG}c"; TD="${TG}d"; TE="${TG}e"; WKROOT="${TMPDIR:-/tmp}/opencode-swarm"
+TG="sd$$"; TA="${TG}a"; TB="${TG}b"; TC="${TG}c"; TD="${TG}d"; TE="${TG}e"; TF="${TG}f"; WKROOT="${TMPDIR:-/tmp}/opencode-swarm"
 http() {
   local port="$1" path="$2" line len=0 tries=0 status=""
   until { exec 9<>"/dev/tcp/127.0.0.1/$port"; } 2>/dev/null; do
@@ -42,7 +42,7 @@ get() {
 url_of() { local u="$1"; u="${u#*대시보드 }"; u="${u%% —*}"; printf '%s' "${u%/}"; }
 port_of() { local u="${1#*localhost:}"; printf '%s' "${u%%/*}"; }
 newstate() { ST="$(mktemp -d "${TMPDIR:-/tmp}/opencode-swdash-st.XXXXXX")"; mkdir -p "$ST/sessions" "$ST/prompts"; }
-cleanup() { for d in "$WKROOT/$TA" "$WKROOT/$TB" "$WKROOT/$TC"; do [ -f "$d/dash.pid" ] && bash "$S/dash.sh" stop "$d" >/dev/null 2>&1; rm -rf "$d"; done; rm -rf "$W"; echo "---- pass=$PASS fail=$FAIL skip=$SKIP"; exit $(( FAIL > 0 ? 1 : 0 )); }
+cleanup() { for d in "$WKROOT/$TA" "$WKROOT/$TB" "$WKROOT/$TC" "$WKROOT/$TF"; do [ -f "$d/dash.pid" ] && bash "$S/dash.sh" stop "$d" >/dev/null 2>&1; rm -rf "$d"; done; rm -rf "$W"; echo "---- pass=$PASS fail=$FAIL skip=$SKIP"; exit $(( FAIL > 0 ? 1 : 0 )); }
 trap cleanup EXIT
 printf 'a :: 조사 A\nb :: 조사 B\nc :: 조사 C\n' > "$W/chunks.txt"
 SPAWN() { ( cd "$W" && FAKE_STATE="$ST" OC_BIN="$S/selftest_fake_opencode.sh" bash "$S/swarm.sh" spawn chunks.txt --parent ses_me --models p/m1,p/m2 "$@" ); }
@@ -151,6 +151,24 @@ has "재실행 상태는 처음부터 다시 조립" "$st3" '"totals": {"calls":
 gp2="$(cat "$B/graph.pid")"
 bash "$S/dash.sh" stop "$B" >/dev/null 2>&1; sleep 0.5
 kill -0 "$gp2" 2>/dev/null && bad "dash.sh stop 은 스웜 갱신기도 끝낸다" "갱신기 살아 있음" || ok "dash.sh stop 은 스웜 갱신기도 끝낸다"
+
+echo "== 2b. --no-dash 로 띄운 스웜에 같은 tag 로 재실행 = 대시보드 attach(#112) =="
+newstate; F="$WKROOT/$TF"; rm -rf "$F"; P5=$(( (RANDOM % 1500) + 4200 )); TC0=$(( ($(date +%s) - 60) * 1000 ))
+SPAWN --tag "$TF" --no-dash > "$W/s6.out" 2> "$W/s6.err"; rc=$?
+check "attach: 1차(--no-dash) rc" "$rc" "0"
+grep -q "대시보드" "$W/s6.out" && bad "attach: 1차(--no-dash)에는 주소가 없다" "주소 찍힘" || ok "attach: 1차(--no-dash)에는 주소가 없다"
+for k in 1 2 3; do printf '%s' "$TC0" > "$ST/sessions/ses_swarm_${TF}_$k/t_created"; printf '%s' "$((TC0 + 5000))" > "$ST/sessions/ses_swarm_${TF}_$k/t_updated"; done
+SPAWN --tag "$TF" "--dash=$P5" --dash-linger 120 > "$W/s7.out" 2> "$W/s7.err"; rc=$?
+check "attach: 재실행(--dash) rc" "$rc" "0"
+has "attach: 발사는 건너뛴다(0/3·생략 3)" "$(cat "$W/s7.err")" "발사 0/3 (생략 3"
+case "$(head -n 1 "$W/s7.out")" in "[swarm.sh] 대시보드 http://localhost:"*) ok "attach: stdout 첫 줄은 대시보드 주소";; *) bad "attach: stdout 첫 줄은 대시보드 주소" "[$(head -n 1 "$W/s7.out")]";; esac
+check "attach: spawn.done = 0 3 0" "$(cat "$F/spawn.done" 2>/dev/null)" "0 3 0"
+wait_done "$F" && ok "attach: done" || bad "attach: done" "timeout"
+check "attach: done = done·3개·실패 0" "$(cut -f1-2,4 "$F/done" 2>/dev/null)" "$(printf 'done\t3\t0')"
+check "attach: t0 = 세션 생성 시각(attach 시각이 아니다)" "$(cat "$F/w/$TF.1.t0" 2>/dev/null) $(cat "$F/w/$TF.3.t0" 2>/dev/null)" "$((TC0 / 1000)) $((TC0 / 1000))"
+check "attach: ms = 세션 생성~종료(5000ms)" "$(cat "$F/w/$TF.1.ms" 2>/dev/null) $(cat "$F/w/$TF.2.ms" 2>/dev/null) $(cat "$F/w/$TF.3.ms" 2>/dev/null)" "5000 5000 5000"
+has "attach: state 워커 3개 done" "$(get "$P5" /state.json)" '"totals": {"calls": 3, "tokens": 0, "failed": 0, "done": 3, "running": 0, "pending": 0}'
+bash "$S/dash.sh" stop "$F" >/dev/null 2>&1
 
 echo "== 3. 생성 실패 워커 → spawn 이 끝난 뒤 실행 중이 없으면 failed 로 확정 =="
 newstate; C="$WKROOT/$TC"; rm -rf "$C"

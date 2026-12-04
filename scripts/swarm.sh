@@ -15,6 +15,8 @@ usage:
                            기본 4787(점유 시 +1), stdout 첫 줄에 주소. --dash-linger S(기본 600) = 다 끝난 뒤 서버가 더 사는 시간.
                            work_dir = ${TMPDIR:-/tmp}/opencode-swarm/<tag> (종료: dash.sh stop <work_dir>). nc 가 없으면 서버는 생략하고
                            모든 워커가 끝날 때 <work_dir>/dashboard.html 스냅샷만 남긴다
+                           이미 띄운 스웜에도 붙인다(--no-dash 로 띄운 뒤 등): 같은 chunks·같은 --tag 로 재실행 — 발사는 건너뛰고(이미 투입 — 건너뜀) 대시보드만
+                           뜬다(실행 중·완료 후 모두). 막대 = 세션 생성~종료 시각이라 늦어도 정확, 총 경과만 붙인 시각부터
       --no-dash            대시보드를 띄우지 않는다(서버·스냅샷·stdout 첫 줄 없음). --dry-run 은 원래 띄우지 않는다
       --title "제목" --ext txt                      (--chunk-dir 전용: 워커 제목 앞부분, 확장자 필터)
   swarm.sh status <tag> [--parent ses_…] [--allow-empty]  워커별 상태(미투입 감지) + 집계(없음·실패 포함). 워커 0개면 exit 1
