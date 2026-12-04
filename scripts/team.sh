@@ -5,7 +5,7 @@ usage() {
   cat <<'EOF'
 usage: team.sh <command> [args]
   new      <제목> [--agent general|explore|build|plan] [--model provider/model[#variant]]
-                      [--parent ses_...] [--id ses_...] [--cwd dir]      세션 생성 → id 출력
+                      [--parent ses_...] [--id ses_...] [--cwd dir]      세션 생성 → id 출력 (위치: --parent 는 부모 상속, --cwd 지정, 둘 다 없으면 호출자 cwd)
   send     <ses_id> "<텍스트>" [--queue] [--no-resume] [--id msg_...]      메시지 전송 (기본 steer, 즉시 반환; --id 있으면 무응답 시 1회 재시도)
   notify   <ses_id> "<텍스트>" [--label "짧은라벨"] [--no-resume]            synthetic 통지 (사용자가 안 친 user-role 메시지)
   say      <ses_id> "<텍스트>" [--timeout 180] [--queue]                    send + wait + 응답 출력 (동기 질의; --queue 는 현재 실행이 끝난 뒤)
@@ -387,12 +387,14 @@ case "$cmd" in
     else cfg_load_silent; [ -z "${WORKER_MODEL:-}" ] || b+=("model=${JMARK}$(model_json "$WORKER_MODEL")"); fi
     [ -z "${OPTS[--parent]:-}" ] || b+=("parentID=${OPTS[--parent]}")
     [ -z "$id" ] || b+=("id=$id")
+    if [ -z "${OPTS[--cwd]:-}" ] && [ -z "${OPTS[--parent]:-}" ]; then OPTS[--cwd]="$PWD"; fi
     if [ -n "${OPTS[--cwd]:-}" ]; then
       cw="${OPTS[--cwd]/#\~/$HOME}"
       d="$(realpath -e -- "$cw" 2>/dev/null)" || err "--cwd: 디렉터리 없음: ${OPTS[--cwd]}"
       [ -d "$d" ] || err "--cwd: 디렉터리가 아님: $d"
       b+=("location=${JMARK}$(jobj "directory=$d")")
-      alc=0; agout="$(AGENT_LOC="$d" api agent.list --param "location[directory]=$d" | jrun "$AGENT_CWD_AWK" "${OPTS[--agent]:-general}" "$d")" || alc=$?
+      alc=0; agl="$(AGENT_LOC="$d" api_try agent.list --param "location[directory]=$d" 2>/dev/null)" || alc=4
+      [ "$alc" -eq 0 ] && { agout="$(printf '%s\n' "$agl" | jrun "$AGENT_CWD_AWK" "${OPTS[--agent]:-general}" "$d")" || alc=$?; }
       [ "$alc" -eq 0 ] || [ "$alc" -eq 4 ] || err "$agout"
     fi
     body="$(jobj "${b[@]}")" || err "요청 본문 조립 실패"

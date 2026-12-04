@@ -33,6 +33,7 @@ creates() {
 }
 creates_n() { creates "$1" | wc -l | tr -d ' '; }
 cfield() { local v; v="$(jget "$2" 2>/dev/null <<<"$1")" || { echo None; return; }; echo "$v"; }
+creates_n_all() { grep '^api session.create -d ' "$state/calls" | tail -n 1 | sed 's/^api session.create -d //'; }
 cfield_all() { local b; while IFS= read -r b; do cfield "$b" "$1"; done < <(creates "$2") | LC_ALL=C sort; }
 spf() { printf '%s' "$2" >"$work/$1"; echo "$work/$1"; }
 
@@ -246,6 +247,11 @@ check "status: 워커 목록 조회 실패 시 rc≠0(#105)" "$RC $(( RC == 0 ? 
 
 run FAKE_SAY_TO=ses_sayto "$T" say ses_sayto "Q-late" --timeout 2
 has "say: 타임아웃 문구가 '질문은 접수됨·중복 질의 금지·read 로 회수' 를 안내(#109)" "다시 묻지 말고 team.sh wait ses_sayto · team.sh read ses_sayto 로 답을 회수" "$ERR"
+
+run "$T" new rootcwd --model p/m1 --id ses_rootcwd110
+check "new: 루트(--parent·--cwd 없음)는 호출자 cwd 에 생성(#110)" $(cfield "$(creates_n_all | head -n 1)" .location.directory) "$PWD"
+run "$T" new childcwd --model p/m1 --id ses_childcwd110 --parent ses_root
+check "new: --parent 만 주면 위치는 요청에 안 넣음(부모 상속, #110)" $(cfield "$(creates_n_all | head -n 1)" .location.directory) "None"
 
 X=ses_doesnotexist0000000000
 run "$T" notify "$X" hi --label --no-resume
